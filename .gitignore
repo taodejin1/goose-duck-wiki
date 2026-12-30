@@ -1,0 +1,11 @@
+backend/data/
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/internal/webui/dist/
+frontend/node_modules/
+frontend/dist/
+dist-release/
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
