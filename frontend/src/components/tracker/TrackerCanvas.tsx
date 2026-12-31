@@ -668,7 +668,6 @@ export function TrackerCanvas({
             ) : (
               analysis.suspectSoloIds.map((id) => {
                 const c = getPlayerColor(id)
-                const streak = analysis.consecutiveSoloByPlayer[id] ?? 0
                 return (
                   <button
                     key={`sus-${id}`}
@@ -677,8 +676,7 @@ export function TrackerCanvas({
                     style={{ backgroundColor: c.bg, color: c.text }}
                     className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-2xs hover:scale-105 cursor-pointer"
                   >
-                    {id}
-                    {streak >= 2 ? `·连${streak}` : '号'}
+                    {id}号
                   </button>
                 )
               })
@@ -1486,35 +1484,6 @@ export function TrackerCanvas({
                     )}
                   </g>
                 ) : null}
-
-                {/* Consecutive solo streak micro-badge (bottom-right outside balloon, only when >=2 rounds) */}
-                {!isDeadNow &&
-                  soloLevel !== 'none' &&
-                  (analysis.consecutiveSoloByPlayer[id] ?? 0) >= 2 && (
-                    <g transform="translate(21, 21)" pointerEvents="none">
-                      <title>已连续 {analysis.consecutiveSoloByPlayer[id]} 轮单走/单保</title>
-                      <rect
-                        x={-13}
-                        y={-8}
-                        width={26}
-                        height={16}
-                        rx={8}
-                        fill={soloLevel === 'pure_solo' ? '#e11d48' : '#d97706'}
-                        stroke="#ffffff"
-                        strokeWidth="1.4"
-                      />
-                      <text
-                        textAnchor="middle"
-                        y="0.5"
-                        dominantBaseline="central"
-                        fontSize="8.5"
-                        fontWeight="800"
-                        fill="#ffffff"
-                      >
-                        连{analysis.consecutiveSoloByPlayer[id]}
-                      </text>
-                    </g>
-                  )}
 
                 {/* Identity / role guess badge placed beside the balloon, colored by danger level */}
                 {identityBox && (

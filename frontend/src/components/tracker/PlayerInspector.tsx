@@ -147,7 +147,6 @@ export function PlayerInspector({
   const meta = playersMeta[playerId]
   const isDeadThisRound = analysis.eliminatedThisRound.has(playerId)
   const soloLevel = analysis.soloByPlayer[playerId] ?? 'none'
-  const streak = analysis.consecutiveSoloByPlayer[playerId] ?? 0
 
   const currentIdx = analysis.activeIds.indexOf(playerId)
   const prevId =
@@ -204,11 +203,11 @@ export function PlayerInspector({
                   </span>
                 ) : soloLevel === 'pure_solo' ? (
                   <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white leading-none">
-                    单走{streak >= 2 ? `·连${streak}` : ''}
+                    单走
                   </span>
                 ) : soloLevel === 'suspect_solo' ? (
                   <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white leading-none">
-                    单保{streak >= 2 ? `·连${streak}` : ''}
+                    单保
                   </span>
                 ) : (
                   <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white leading-none">

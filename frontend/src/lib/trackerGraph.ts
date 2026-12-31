@@ -39,7 +39,6 @@ export interface RoundAnalysis {
   mutualClusters: MutualCluster[]
   oneWayGroups: OneWayGroupEdge[]
   soloByPlayer: Record<number, SoloLevel>
-  consecutiveSoloByPlayer: Record<number, number>
   pureSoloIds: number[]
   suspectSoloIds: number[]
   contradictions: ContradictionItem[]
@@ -290,25 +289,6 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
   const leftZoneIds = activeIds.filter((id) => !rightZoneSet.has(id))
 
   const soloByPlayer = computeSoloLevelsForRound(state, round)
-  const consecutiveSoloByPlayer: Record<number, number> = {}
-  const historicalLevels: Array<Record<number, SoloLevel>> = []
-  for (let idx = 0; idx <= roundIndex; idx += 1) {
-    historicalLevels.push(computeSoloLevelsForRound(state, state.rounds[idx]))
-  }
-
-  for (const id of activeIds) {
-    let streak = 0
-    for (let idx = roundIndex; idx >= 0; idx -= 1) {
-      const level = historicalLevels[idx]?.[id]
-      if (level && level !== 'none') {
-        streak += 1
-      } else {
-        break
-      }
-    }
-    consecutiveSoloByPlayer[id] = streak
-  }
-
   const pureSoloIds = activeIds.filter((id) => soloByPlayer[id] === 'pure_solo')
   const suspectSoloIds = activeIds.filter((id) => soloByPlayer[id] === 'suspect_solo')
 
@@ -322,7 +302,6 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     mutualClusters,
     oneWayGroups,
     soloByPlayer,
-    consecutiveSoloByPlayer,
     pureSoloIds,
     suspectSoloIds,
     contradictions,
