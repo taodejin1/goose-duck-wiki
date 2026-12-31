@@ -26,6 +26,7 @@ interface PlayerInspectorProps {
   round: TrackerRound
   prevRound?: TrackerRound
   playersMeta: Record<number, PlayerMeta>
+  isSelf?: boolean
   analysis: RoundAnalysis
   roles: Role[]
   onSelectPlayer: (playerId: number) => void
@@ -54,6 +55,7 @@ const QUICK_NOTES = [
 
 const ALIGNMENT_OPTIONS: Array<{ key: SuspectAlignment; label: string; activeClass: string }> = [
   { key: 'unknown', label: '未知', activeClass: 'bg-slate-900 text-white border-slate-900' },
+  { key: 'confirmed_good', label: '铁好', activeClass: 'bg-sky-600 text-white border-sky-600' },
   { key: 'goose', label: '偏鹅', activeClass: 'bg-emerald-600 text-white border-emerald-600' },
   { key: 'duck', label: '偏鸭', activeClass: 'bg-red-600 text-white border-red-600' },
   { key: 'neutral', label: '中立', activeClass: 'bg-amber-500 text-white border-amber-500' },
@@ -65,6 +67,7 @@ export function PlayerInspector({
   round,
   prevRound,
   playersMeta,
+  isSelf = false,
   analysis,
   roles,
   onSelectPlayer,
@@ -94,9 +97,10 @@ export function PlayerInspector({
 
   const poolRoles = useMemo(() => {
     const pool = getRolesForPool(roles, useFullPool)
+    const factionFilter = activeFactionFilter === 'confirmed_good' ? 'goose' : activeFactionFilter
     const list =
-      activeFactionFilter !== 'unknown'
-        ? pool.filter((r) => r.faction === activeFactionFilter)
+      factionFilter !== 'unknown'
+        ? pool.filter((r) => r.faction === factionFilter)
         : pool
 
     const selectedSlug = currentMeta?.claimedRoleSlug
@@ -197,6 +201,11 @@ export function PlayerInspector({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[15px] font-black text-slate-900 leading-tight">{playerId}号</span>
+                {isSelf && (
+                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white leading-none">
+                    自己
+                  </span>
+                )}
                 {isDeadThisRound ? (
                   <span className="rounded-full bg-slate-700 px-2 py-0.5 text-[11px] font-bold text-white leading-none">
                     出局
@@ -357,7 +366,7 @@ export function PlayerInspector({
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-5 gap-1">
             {ALIGNMENT_OPTIONS.map((opt) => {
               const hasRole = Boolean(meta?.claimedRoleSlug)
               const active = !hasRole && (meta?.alignment ?? 'unknown') === opt.key

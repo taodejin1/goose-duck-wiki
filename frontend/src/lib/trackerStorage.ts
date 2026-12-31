@@ -56,6 +56,7 @@ export function createFreshState(playerCount: PlayerCount): TrackerState {
       },
     ],
     playersMeta: buildInitialPlayersMeta(playerCount),
+    selfPlayerId: null,
     showMeetLines: true,
     showLabelsOnCanvas: true,
   }
@@ -82,6 +83,12 @@ export function loadTrackerState(): TrackerState {
       activeRoundIndex: clampedIndex,
       rounds: parsed.rounds,
       playersMeta: parsed.playersMeta,
+      selfPlayerId:
+        typeof parsed.selfPlayerId === 'number' &&
+        parsed.selfPlayerId >= 1 &&
+        parsed.selfPlayerId <= parsed.playerCount
+          ? parsed.selfPlayerId
+          : null,
       showMeetLines: parsed.showMeetLines ?? true,
       showLabelsOnCanvas: parsed.showLabelsOnCanvas ?? true,
     }
@@ -213,6 +220,13 @@ export function updatePlayerIdentity(
         ...patch,
       },
     },
+  }
+}
+
+export function toggleSelfPlayer(state: TrackerState, playerId: number): TrackerState {
+  return {
+    ...state,
+    selfPlayerId: state.selfPlayerId === playerId ? null : playerId,
   }
 }
 

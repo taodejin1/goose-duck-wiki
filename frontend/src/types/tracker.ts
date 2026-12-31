@@ -2,7 +2,7 @@ export type PlayerCount = 10 | 12 | 13 | 14 | 15
 
 export const PLAYER_COUNTS: PlayerCount[] = [10, 12, 13, 14, 15]
 
-export type SuspectAlignment = 'unknown' | 'goose' | 'duck' | 'neutral'
+export type SuspectAlignment = 'unknown' | 'confirmed_good' | 'goose' | 'duck' | 'neutral'
 
 export type PlayerStatus = 'alive' | 'dead'
 
@@ -78,6 +78,7 @@ export interface TrackerState {
   activeRoundIndex: number
   rounds: TrackerRound[]
   playersMeta: Record<number, PlayerMeta>
+  selfPlayerId?: number | null
   showMeetLines: boolean
   showLabelsOnCanvas: boolean
 }

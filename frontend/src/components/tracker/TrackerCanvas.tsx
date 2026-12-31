@@ -17,6 +17,8 @@ import {
   LEFT_ZONE_MIN_X,
   RIGHT_ZONE_MAX_X,
   RIGHT_ZONE_MIN_X,
+  SELF_PIN_X,
+  SELF_PIN_Y,
   ZONE_DIVIDER_X,
 } from '../../lib/trackerPhysics'
 
@@ -24,12 +26,14 @@ interface TrackerCanvasProps {
   round: TrackerRound
   positions: Record<number, BalloonPosition>
   playersMeta: Record<number, PlayerMeta>
+  selfPlayerId: number | null
   analysis: RoundAnalysis
   selectedPlayerId: number | null
   showLabelsOnCanvas: boolean
   onSelectPlayer: (playerId: number) => void
   onConnectProtect: (fromId: number, toId: number) => void
   onToggleEliminated: (playerId: number) => void
+  onToggleSelf: (playerId: number) => void
   onToggleKnife: (playerId: number) => void
   onToggleLabels: () => void
 }
@@ -202,6 +206,17 @@ function getAlignmentDangerStyle(alignment: PlayerMeta['alignment']): {
       label: '中立',
       dangerTitle: '警惕（中立）',
       fill: '#f59e0b',
+      stroke: '#ffffff',
+      strokeWidth: 1.6,
+      textColor: '#ffffff',
+      fontWeight: 800,
+    }
+  }
+  if (alignment === 'confirmed_good') {
+    return {
+      label: '铁好',
+      dangerTitle: '铁好（已做实）',
+      fill: '#0284c7',
       stroke: '#ffffff',
       strokeWidth: 1.6,
       textColor: '#ffffff',
@@ -515,12 +530,14 @@ export function TrackerCanvas({
   round,
   positions,
   playersMeta,
+  selfPlayerId,
   analysis,
   selectedPlayerId,
   showLabelsOnCanvas,
   onSelectPlayer,
   onConnectProtect,
   onToggleEliminated,
+  onToggleSelf,
   onToggleKnife,
   onToggleLabels,
 }: TrackerCanvasProps) {
@@ -888,29 +905,54 @@ export function TrackerCanvas({
           </g>
 
           {/* Zone headers */}
-          <g transform={`translate(${LEFT_ZONE_MIN_X + 16}, 32)`}>
-            <rect x="0" y="-12" width="126" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1" strokeWidth="1" />
-            <text x="12" y="1" dominantBaseline="central" fontSize="11.5" fontWeight="800" fill="#334155">
-              单走区（{analysis.leftZoneIds.length}人）
-            </text>
-            <text x="136" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#64748b">
-              没人保 · 也没保人
-            </text>
-          </g>
+          {(() => {
+            const activeSelfId =
+              selfPlayerId !== null && analysis.activeIds.includes(selfPlayerId) ? selfPlayerId : null
+            const visibleLeftIds = analysis.leftZoneIds.filter((id) => id !== activeSelfId)
+            return (
+              <>
+                <g transform={`translate(${LEFT_ZONE_MIN_X + 16}, 32)`}>
+                  <rect x="0" y="-12" width="126" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1" strokeWidth="1" />
+                  <text x="12" y="1" dominantBaseline="central" fontSize="11.5" fontWeight="800" fill="#334155">
+                    单走区（{visibleLeftIds.length}人）
+                  </text>
+                  <text x="136" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#64748b">
+                    没人保 · 也没保人
+                  </text>
+                </g>
 
-          {analysis.leftZoneIds.length === 0 && (
-            <text
-              x={(LEFT_ZONE_MIN_X + LEFT_ZONE_MAX_X) / 2}
-              y={CANVAS_HEIGHT / 2 + 12}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontSize="12"
-              fontWeight="500"
-              fill="#94a3b8"
-            >
-              全员均已进入保护区
-            </text>
-          )}
+                {visibleLeftIds.length === 0 && (
+                  <text
+                    x={(LEFT_ZONE_MIN_X + LEFT_ZONE_MAX_X) / 2}
+                    y={CANVAS_HEIGHT / 2 + 12}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="12"
+                    fontWeight="500"
+                    fill="#94a3b8"
+                  >
+                    全员均已进入保护区
+                  </text>
+                )}
+
+                {activeSelfId !== null && (
+                  <g transform={`translate(${SELF_PIN_X}, ${SELF_PIN_Y})`} pointerEvents="none">
+                    <rect
+                      x={-40}
+                      y={-38}
+                      width={80}
+                      height={84}
+                      rx={18}
+                      fill="rgba(238,242,255,0.75)"
+                      stroke="#a5b4fc"
+                      strokeWidth="1.4"
+                      strokeDasharray="4 3"
+                    />
+                  </g>
+                )}
+              </>
+            )
+          })()}
 
           <g transform={`translate(${RIGHT_ZONE_MIN_X + 14}, 32)`}>
             <rect x="0" y="-12" width="168" height="24" rx="12" fill="#dcfce7" stroke="#86efac" strokeWidth="1" />
@@ -940,14 +982,17 @@ export function TrackerCanvas({
                 暂未出现保护关系
               </text>
               <text textAnchor="middle" y="16" fontSize="11" fontWeight="500" fill="#4b5563">
-                选择「保谁」后自动移入此区（区分双向 / 单向）
+                拖拽圆球连线后自动移入此区
               </text>
             </g>
           )}
 
           {/* Layer 0: Frosted cluster backdrops in Right Zone */}
           {analysis.mutualClusters.map((cluster) => {
-            const pts = cluster.memberIds.map((id) => positions[id]).filter(Boolean)
+            const boxMemberIds = cluster.memberIds.filter((id) => id !== selfPlayerId)
+            const renderIds = boxMemberIds.length > 0 ? boxMemberIds : cluster.memberIds
+            if (boxMemberIds.length === 0) return null
+            const pts = renderIds.map((id) => positions[id]).filter(Boolean)
             if (pts.length === 0) return null
             const xs = pts.map((p) => p.x)
             const ys = pts.map((p) => p.y)
@@ -1361,31 +1406,104 @@ export function TrackerCanvas({
                   {id}
                 </text>
 
-                {/* Selected-balloon quick elimination toggle pill (top-center, editable rounds only) */}
-                {isSelected && !round.frozen && (
-                  <g
-                    transform={`translate(${isKnife ? -6 : 0}, ${-BALLOON_RADIUS - 19})`}
-                    className="cursor-pointer group"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={isDeadNow ? `取消${id}号出局` : `标记${id}号出局`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onPointerUp={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onToggleEliminated(id)
-                    }}
-                  >
+                {/* Selected-balloon quick action pills (top-center: 标出局; plus 选为自己 if unset, or 取消自己 on self) */}
+                {isSelected && !round.frozen && (() => {
+                  const showSelfAction = !isDeadNow && (selfPlayerId === null || selfPlayerId === id)
+                  return (
+                    <g transform={`translate(0, ${-BALLOON_RADIUS - 19})`}>
+                      <g
+                        transform={`translate(${showSelfAction ? -28 : 0}, 0)`}
+                        className="cursor-pointer group"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={isDeadNow ? `取消${id}号出局` : `标记${id}号出局`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onToggleEliminated(id)
+                        }}
+                      >
+                        <rect
+                          x={isDeadNow ? -26 : -22}
+                          y={-10}
+                          width={isDeadNow ? 52 : 44}
+                          height={20}
+                          rx={10}
+                          fill={isDeadNow ? '#059669' : '#0f172a'}
+                          stroke="#ffffff"
+                          strokeWidth="1.5"
+                          className={isDeadNow ? 'transition-colors group-hover:fill-emerald-700' : 'transition-colors group-hover:fill-rose-600'}
+                        />
+                        <text
+                          textAnchor="middle"
+                          y="0.5"
+                          dominantBaseline="central"
+                          fontSize="9.5"
+                          fontWeight="800"
+                          fill="#ffffff"
+                        >
+                          {isDeadNow ? '取消出局' : '标出局'}
+                        </text>
+                      </g>
+
+                      {showSelfAction && (
+                        <g
+                          transform="translate(24, 0)"
+                          className="cursor-pointer group"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={selfPlayerId === id ? `取消${id}号自己` : `选${id}号为自己`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onToggleSelf(id)
+                          }}
+                        >
+                          <rect
+                            x={-26}
+                            y={-10}
+                            width={52}
+                            height={20}
+                            rx={10}
+                            fill={selfPlayerId === id ? '#64748b' : '#4f46e5'}
+                            stroke="#ffffff"
+                            strokeWidth="1.5"
+                            className={
+                              selfPlayerId === id
+                                ? 'transition-colors group-hover:fill-slate-700'
+                                : 'transition-colors group-hover:fill-indigo-700'
+                            }
+                          />
+                          <text
+                            textAnchor="middle"
+                            y="0.5"
+                            dominantBaseline="central"
+                            fontSize="9.5"
+                            fontWeight="800"
+                            fill="#ffffff"
+                          >
+                            {selfPlayerId === id ? '取消自己' : '选为自己'}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  )
+                })()}
+
+                {/* Pinned self indicator badge */}
+                {selfPlayerId === id && !isDeadNow && (
+                  <g transform={`translate(0, ${BALLOON_RADIUS - 2})`} pointerEvents="none">
                     <rect
-                      x={isDeadNow ? -26 : -22}
-                      y={-10}
-                      width={isDeadNow ? 52 : 44}
-                      height={20}
-                      rx={10}
-                      fill={isDeadNow ? '#059669' : '#0f172a'}
+                      x={-18}
+                      y={-8.5}
+                      width={36}
+                      height={17}
+                      rx={8.5}
+                      fill="#4f46e5"
                       stroke="#ffffff"
                       strokeWidth="1.5"
-                      className={isDeadNow ? 'transition-colors group-hover:fill-emerald-700' : 'transition-colors group-hover:fill-rose-600'}
                     />
                     <text
                       textAnchor="middle"
@@ -1395,7 +1513,7 @@ export function TrackerCanvas({
                       fontWeight="800"
                       fill="#ffffff"
                     >
-                      {isDeadNow ? '取消出局' : '标出局'}
+                      自己
                     </text>
                   </g>
                 )}

@@ -10,6 +10,8 @@ export const LEFT_ZONE_MIN_X = 12
 export const LEFT_ZONE_MAX_X = 438
 export const RIGHT_ZONE_MIN_X = 462
 export const RIGHT_ZONE_MAX_X = 988
+export const SELF_PIN_X = RIGHT_ZONE_MAX_X - 66 // 922
+export const SELF_PIN_Y = 76
 export const MUTUAL_ARROW_DIST = 136
 export const MIN_MUTUAL_SEP = 114
 export const LEFT_PANEL_TOP = 10
@@ -300,10 +302,16 @@ export function computeTwoZoneLayout(
   analysis: RoundAnalysis,
   existingPositions?: Record<number, BalloonPosition>,
   ignorePinned = false,
+  selfPlayerId: number | null = null,
 ): Record<number, BalloonPosition> {
   const target: Record<number, BalloonPosition> = {}
+  const activeSelfId =
+    selfPlayerId !== null && analysis.activeIds.includes(selfPlayerId) ? selfPlayerId : null
 
-  Object.assign(target, layoutLeftZone(analysis.leftZoneIds))
+  Object.assign(
+    target,
+    layoutLeftZone(analysis.leftZoneIds.filter((id) => id !== activeSelfId)),
+  )
 
   const clusterCount = analysis.mutualClusters.length
   const slots = getClusterSlots(clusterCount)
@@ -313,8 +321,13 @@ export function computeTwoZoneLayout(
     Object.assign(target, clusterPositions)
   })
 
+  if (activeSelfId !== null) {
+    target[activeSelfId] = { x: SELF_PIN_X, y: SELF_PIN_Y, pinned: false }
+  }
+
   if (!ignorePinned && existingPositions) {
     for (const id of analysis.activeIds) {
+      if (id === activeSelfId) continue
       const prev = existingPositions[id]
       if (prev?.pinned && target[id]) {
         target[id] = { ...prev }

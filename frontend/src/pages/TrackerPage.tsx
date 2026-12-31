@@ -28,6 +28,7 @@ import {
   saveTrackerState,
   toggleGroupedWith,
   togglePlayerEliminated,
+  toggleSelfPlayer,
   updatePlayerIdentity,
   updatePlayerNote,
   updateRoundPositions,
@@ -88,13 +89,18 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
     const pure = analysis.pureSoloIds.join(',')
     const suspect = analysis.suspectSoloIds.join(',')
     const clusters = analysis.mutualClusters.map((c) => c.memberIds.join('.')).join('|')
-    return `${currentRound.roundNumber}|${left}|${pure}|${suspect}|${clusters}|${mutual}`
-  }, [currentRound.roundNumber, analysis])
+    return `${currentRound.roundNumber}|${state.selfPlayerId ?? ''}|${left}|${pure}|${suspect}|${clusters}|${mutual}`
+  }, [currentRound.roundNumber, state.selfPlayerId, analysis])
 
   useEffect(() => {
     if (currentRound.frozen) return
 
-    const targetPositions = computeTwoZoneLayout(analysis, positionsRef.current)
+    const targetPositions = computeTwoZoneLayout(
+      analysis,
+      positionsRef.current,
+      false,
+      state.selfPlayerId ?? null,
+    )
     let frameCount = 0
     const maxFrames = 60
 
@@ -506,6 +512,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             round={currentRound}
             positions={livePositions}
             playersMeta={state.playersMeta}
+            selfPlayerId={state.selfPlayerId ?? null}
             analysis={analysis}
             selectedPlayerId={selectedPlayerId}
             showLabelsOnCanvas={state.showLabelsOnCanvas}
@@ -514,6 +521,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
               commitState((prev) => toggleGroupedWith(prev, fromId, toId))
             }
             onToggleEliminated={(p) => commitState((prev) => togglePlayerEliminated(prev, p))}
+            onToggleSelf={(p) => commitState((prev) => toggleSelfPlayer(prev, p))}
             onToggleKnife={(p) =>
               commitState((prev) =>
                 updatePlayerIdentity(prev, p, { hasKnife: !prev.playersMeta[p]?.hasKnife }),
@@ -532,6 +540,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             round={currentRound}
             prevRound={state.activeRoundIndex > 0 ? state.rounds[state.activeRoundIndex - 1] : undefined}
             playersMeta={state.playersMeta}
+            isSelf={selectedPlayerId !== null && state.selfPlayerId === selectedPlayerId}
             analysis={analysis}
             roles={roles}
             onSelectPlayer={setSelectedPlayerId}
