@@ -9,6 +9,7 @@ import type { Role } from '../types/role'
 import { fetchRoles } from '../lib/api'
 import {
   PLAYER_COUNTS,
+  getPlayerColor,
   type BalloonPosition,
   type PlayerCount,
   type SuspectAlignment,
@@ -426,6 +427,81 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
       {/* Main Full-Height Expanded Workspace */}
       <section className="flex-1 min-h-0 grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <div className="min-w-0 min-h-0 flex flex-col gap-1.5 lg:h-full">
+          {/* Unified Top Eliminated Zone (current-round clickable to restore; earlier rounds locked) */}
+          {(analysis.eliminatedBeforeRound.length > 0 || analysis.eliminatedThisRound.size > 0) && (
+            <div
+              className="shrink-0 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 shadow-2xs"
+              aria-label="出局区"
+            >
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 shrink-0">
+                <Skull className="h-3.5 w-3.5 text-slate-500" />
+                出局区({analysis.eliminatedBeforeRound.length + analysis.eliminatedThisRound.size})
+              </span>
+
+              {Array.from(analysis.eliminatedThisRound)
+                .sort((a, b) => a - b)
+                .map((id) => {
+                  const meta = state.playersMeta[id]
+                  const c = getPlayerColor(id)
+                  const canRevive = !currentRound.frozen
+                  return canRevive ? (
+                    <button
+                      key={`dead-now-${id}`}
+                      type="button"
+                      onClick={() => commitState((prev) => togglePlayerEliminated(prev, id))}
+                      title={`点击取消 ${id} 号出局并放回画布`}
+                      aria-label={`取消${id}号出局`}
+                      className="group inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-50 pl-1 pr-2 py-0.5 text-xs font-bold text-slate-700 transition-all hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer"
+                    >
+                      <span
+                        style={{ backgroundColor: c.bg, color: c.text }}
+                        className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-black opacity-75 ring-1 ring-white transition-opacity group-hover:opacity-100"
+                      >
+                        {id}
+                      </span>
+                      {meta?.claimedRoleName && (
+                        <span className="text-[11px] font-medium text-slate-500 group-hover:text-emerald-700">
+                          {meta.claimedRoleName}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-bold text-emerald-700">取消出局</span>
+                    </button>
+                  ) : (
+                    <span
+                      key={`dead-now-${id}`}
+                      title={`第 ${currentRound.roundNumber} 轮出局`}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 pl-1 pr-2 py-0.5 text-xs font-semibold text-slate-500"
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-400 text-[11px] font-black text-white">
+                        {id}
+                      </span>
+                      <span className="text-[10px] text-slate-400">R{currentRound.roundNumber}</span>
+                    </span>
+                  )
+                })}
+
+              {analysis.eliminatedBeforeRound.map((id) => {
+                const meta = state.playersMeta[id]
+                return (
+                  <span
+                    key={`dead-prev-${id}`}
+                    title={`第 ${meta?.eliminatedRound} 轮出局（完结轮次后已锁定）`}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100/90 pl-1 pr-2 py-0.5 text-xs font-semibold text-slate-500"
+                  >
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-400 text-[11px] font-black text-white line-through">
+                      {id}
+                    </span>
+                    {meta?.claimedRoleName && (
+                      <span className="text-[11px] text-slate-400">{meta.claimedRoleName}</span>
+                    )}
+                    <Lock className="h-2.5 w-2.5 text-slate-400" />
+                    <span className="text-[10px] text-slate-400">R{meta?.eliminatedRound}</span>
+                  </span>
+                )
+              })}
+            </div>
+          )}
+
           <TrackerCanvas
             round={currentRound}
             positions={livePositions}
@@ -447,37 +523,6 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
               setState((prev) => ({ ...prev, showLabelsOnCanvas: !prev.showLabelsOnCanvas }))
             }
           />
-
-          {/* Eliminated players tray (locked after round finishes) */}
-          {analysis.eliminatedBeforeRound.length > 0 && (
-            <div className="shrink-0 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 py-1 text-[11px] text-slate-600">
-              <span className="inline-flex items-center gap-1 font-bold text-slate-700">
-                <Skull className="h-3 w-3" />
-                已出局({analysis.eliminatedBeforeRound.length})：
-              </span>
-              {analysis.eliminatedBeforeRound.map((id) => {
-                const meta = state.playersMeta[id]
-                return (
-                  <span
-                    key={`dead-${id}`}
-                    title={`第 ${meta?.eliminatedRound} 轮出局（已锁定不可恢复）`}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-500 line-through"
-                  >
-                    {id}号
-                    {meta?.claimedRoleName && (
-                      <span className="text-[10px] no-underline text-slate-400">
-                        ({meta.claimedRoleName})
-                      </span>
-                    )}
-                    <span className="text-[10px] no-underline text-slate-400">
-                      R{meta?.eliminatedRound}
-                    </span>
-                  </span>
-                )
-              })}
-              <span className="text-[10px] text-slate-400">（完结轮次后已锁定）</span>
-            </div>
-          )}
         </div>
 
         <div className="min-w-0 min-h-0 lg:h-full">

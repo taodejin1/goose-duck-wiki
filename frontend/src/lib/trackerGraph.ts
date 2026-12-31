@@ -62,7 +62,7 @@ function getRoundActiveIds(state: TrackerState, round: TrackerRound): number[] {
   for (let i = 1; i <= state.playerCount; i += 1) {
     const meta = state.playersMeta[i]
     const eliminatedRound = meta?.eliminatedRound ?? null
-    if (eliminatedRound === null || eliminatedRound >= round.roundNumber) {
+    if (eliminatedRound === null || eliminatedRound > round.roundNumber) {
       ids.push(i)
     }
   }
@@ -93,10 +93,7 @@ function computeSoloLevelsForRound(state: TrackerState, round: TrackerRound): Re
   }
 
   for (const id of activeIds) {
-    const meta = state.playersMeta[id]
-    if (meta?.eliminatedRound === round.roundNumber) {
-      levels[id] = 'none'
-    } else if (hasMutual.has(id)) {
+    if (hasMutual.has(id)) {
       levels[id] = 'none'
     } else if (!hasAnyRelation.has(id)) {
       levels[id] = 'pure_solo'
