@@ -14,6 +14,7 @@ export interface MutualCluster {
   memberIds: number[]
   isCompleteClique: boolean
   edgeCount: number
+  hasOneWay: boolean
 }
 
 export interface OneWayGroupEdge {
@@ -56,13 +57,12 @@ export interface RoundAnalysis {
 }
 
 function getEntryHasSpoken(
-  entry: { hasSpoken: boolean; groupedWith: number[]; metWith: number[]; note: string } | undefined,
+  entry: { hasSpoken: boolean; groupedWith: number[]; note: string } | undefined,
 ): boolean {
   if (!entry) return false
   return (
     entry.hasSpoken ||
     entry.groupedWith.length > 0 ||
-    entry.metWith.length > 0 ||
     entry.note.trim().length > 0
   )
 }
@@ -99,11 +99,6 @@ function computeSoloLevelsForRound(state: TrackerState, round: TrackerRound): Re
         hasMutual.add(a)
         hasMutual.add(b)
       }
-    }
-    for (const b of entryA.metWith) {
-      if (!activeSet.has(b) || b === a) continue
-      hasAnyRelation.add(a)
-      hasAnyRelation.add(b)
     }
   }
 
@@ -176,7 +171,7 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
           contradictions.push({
             from: a,
             to: b,
-            message: `${a}号称与${b}号抱团，但${b}号未互认`,
+            message: `${a}号保${b}号，但${b}号未互保`,
           })
         }
       }
@@ -211,8 +206,8 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     const jaccard = union > 0 ? intersection / union : 0
 
     const overlapStrength = Math.min(1, 0.6 * jaccard + 0.4 * Math.min(1, sharedMutualCount / 2))
-    // Matches BALLOON_RADIUS = 27 -> spaced 102px..118px for thick mutual arrows
-    const targetDistance = Math.round(118 - overlapStrength * 16)
+    // Matches BALLOON_RADIUS = 27 -> generous 126px..138px spacing for "双向保护" pill
+    const targetDistance = Math.round(138 - overlapStrength * 12)
 
     return {
       a,
@@ -224,13 +219,32 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     }
   })
 
-  // Compute connected components for Right Zone (confirmed mutual clusters)
+  // Build undirected adjacency from ALL protection edges (mutual + one-way)
+  // so every protected/protecting player enters the single Right "保护区"
+  const protectAdj: Record<number, Set<number>> = {}
+  for (const id of activeIds) {
+    protectAdj[id] = new Set()
+  }
+  for (const edge of mutualGroups) {
+    protectAdj[edge.a].add(edge.b)
+    protectAdj[edge.b].add(edge.a)
+  }
+  for (const edge of oneWayGroups) {
+    protectAdj[edge.from].add(edge.to)
+    protectAdj[edge.to].add(edge.from)
+  }
+
   const visited = new Set<number>()
-  const rawClusters: Array<{ memberIds: number[]; isCompleteClique: boolean; edgeCount: number }> = []
+  const rawClusters: Array<{
+    memberIds: number[]
+    isCompleteClique: boolean
+    edgeCount: number
+    hasOneWay: boolean
+  }> = []
   const rightZoneSet = new Set<number>()
 
   for (const id of activeIds) {
-    if (visited.has(id) || mutualSets[id].size === 0) continue
+    if (visited.has(id) || protectAdj[id].size === 0) continue
     const queue = [id]
     const component: number[] = []
     visited.add(id)
@@ -238,7 +252,7 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
       const curr = queue.shift()!
       component.push(curr)
       rightZoneSet.add(curr)
-      for (const next of mutualSets[curr]) {
+      for (const next of protectAdj[curr]) {
         if (!visited.has(next)) {
           visited.add(next)
           queue.push(next)
@@ -247,15 +261,23 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     }
     component.sort((a, b) => a - b)
     const compSet = new Set(component)
-    let edgeCount = 0
+    let mutualEdgeCount = 0
     for (const edge of mutualGroups) {
       if (compSet.has(edge.a) && compSet.has(edge.b)) {
-        edgeCount += 1
+        mutualEdgeCount += 1
       }
     }
+    const hasOneWay = oneWayGroups.some(
+      (edge) => compSet.has(edge.from) && compSet.has(edge.to),
+    )
     const n = component.length
-    const isCompleteClique = edgeCount === (n * (n - 1)) / 2
-    rawClusters.push({ memberIds: component, isCompleteClique, edgeCount })
+    const isCompleteClique = !hasOneWay && mutualEdgeCount === (n * (n - 1)) / 2
+    rawClusters.push({
+      memberIds: component,
+      isCompleteClique,
+      edgeCount: mutualEdgeCount,
+      hasOneWay,
+    })
   }
 
   rawClusters.sort((c1, c2) => {
@@ -270,6 +292,7 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     memberIds: c.memberIds,
     isCompleteClique: c.isCompleteClique,
     edgeCount: c.edgeCount,
+    hasOneWay: c.hasOneWay,
   }))
 
   const rightZoneIds = activeIds.filter((id) => rightZoneSet.has(id))

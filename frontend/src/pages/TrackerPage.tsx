@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle,
   CheckCircle2,
   Lock,
   RotateCcw,
   Skull,
-  UserX,
 } from 'lucide-react'
 import type { Role } from '../types/role'
 import { fetchRoles } from '../lib/api'
 import {
   PLAYER_COUNTS,
-  getPlayerColor,
   type BalloonPosition,
   type PlayerCount,
   type SuspectAlignment,
@@ -28,11 +25,8 @@ import {
   hasAnyMatchProgress,
   loadTrackerState,
   saveTrackerState,
-  syncBidirectionalGroup,
   toggleGroupedWith,
-  toggleMetWith,
   togglePlayerEliminated,
-  togglePlayerSpoken,
   updatePlayerIdentity,
   updatePlayerNote,
   updateRoundPositions,
@@ -141,6 +135,52 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
       setSelectedPlayerId(analysis.activeIds[0] ?? null)
     }
   }, [analysis.activeIds, selectedPlayerId])
+
+  // Keyboard shortcuts for fast live-match tracking (ignored inside form inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const ids = analysis.activeIds
+      if (ids.length === 0) return
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        const currIdx = selectedPlayerId !== null ? ids.indexOf(selectedPlayerId) : -1
+        const nextIdx =
+          currIdx === -1
+            ? 0
+            : e.key === 'ArrowLeft'
+              ? (currIdx - 1 + ids.length) % ids.length
+              : (currIdx + 1) % ids.length
+        setSelectedPlayerId(ids[nextIdx])
+        return
+      }
+
+      if (selectedPlayerId === null) return
+
+      if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault()
+        setState((prev) =>
+          updatePlayerIdentity(prev, selectedPlayerId, {
+            hasKnife: !prev.playersMeta[selectedPlayerId]?.hasKnife,
+          }),
+        )
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [analysis.activeIds, selectedPlayerId, currentRound.frozen])
 
   const handleDragPlayer = useCallback(
     (playerId: number, x: number, y: number, commit: boolean) => {
@@ -352,91 +392,10 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
           </div>
         )}
 
-        {/* Row 2: Strictly Single-Line Scrollable Deduction Summary Strip */}
-        <div className="flex items-center overflow-x-auto whitespace-nowrap border-t border-slate-100 pt-1.5 pb-0.5 text-xs sm:text-sm">
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-bold text-rose-700">
-              <UserX className="h-4 w-4" />
-              纯单走({analysis.pureSoloIds.length})
-            </span>
-            {analysis.pureSoloIds.length === 0 ? (
-              <span className="text-xs text-slate-400">无</span>
-            ) : (
-              analysis.pureSoloIds.map((id) => {
-                const c = getPlayerColor(id)
-                const streak = analysis.consecutiveSoloByPlayer[id] ?? 0
-                return (
-                  <button
-                    key={`pure-${id}`}
-                    type="button"
-                    onClick={() => setSelectedPlayerId(id)}
-                    style={{ backgroundColor: c.bg, color: c.text }}
-                    className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-2xs hover:scale-105 cursor-pointer"
-                  >
-                    {id}
-                    {streak >= 2 ? `·连${streak}` : '号'}
-                  </button>
-                )
-              })
-            )}
-          </div>
-
-          <span className="mx-[52px] h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-bold text-amber-700">
-              <AlertTriangle className="h-4 w-4" />
-              孤证({analysis.suspectSoloIds.length})
-            </span>
-            {analysis.suspectSoloIds.length === 0 ? (
-              <span className="text-xs text-slate-400">无</span>
-            ) : (
-              analysis.suspectSoloIds.map((id) => {
-                const c = getPlayerColor(id)
-                const streak = analysis.consecutiveSoloByPlayer[id] ?? 0
-                return (
-                  <button
-                    key={`sus-${id}`}
-                    type="button"
-                    onClick={() => setSelectedPlayerId(id)}
-                    style={{ backgroundColor: c.bg, color: c.text }}
-                    className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-2xs hover:scale-105 cursor-pointer"
-                  >
-                    {id}
-                    {streak >= 2 ? `·连${streak}` : '号'}
-                  </button>
-                )
-              })
-            )}
-          </div>
-
-          <span className="mx-[52px] h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
-              <AlertTriangle className="h-4 w-4" />
-              矛盾({analysis.contradictions.length})
-            </span>
-            {analysis.contradictions.length === 0 ? (
-              <span className="text-xs text-slate-400">无</span>
-            ) : (
-              analysis.contradictions.slice(0, 6).map((item) => (
-                <button
-                  key={`c-${item.from}-${item.to}`}
-                  type="button"
-                  onClick={() => setSelectedPlayerId(item.from)}
-                  className="rounded-full border border-amber-300 bg-amber-50/70 px-2.5 py-0.5 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
-                >
-                  {item.from}→{item.to}未互认
-                </button>
-              ))
-            )}
-          </div>
-        </div>
       </section>
 
       {/* Main Full-Height Expanded Workspace */}
-      <section className="flex-1 min-h-0 grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_325px] xl:grid-cols-[minmax(0,1fr)_345px]">
+      <section className="flex-1 min-h-0 grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_440px]">
         <div className="min-w-0 min-h-0 flex flex-col gap-1.5 lg:h-full">
           <TrackerCanvas
             round={currentRound}
@@ -444,12 +403,14 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             playersMeta={state.playersMeta}
             analysis={analysis}
             selectedPlayerId={selectedPlayerId}
-            showMeetLines={state.showMeetLines}
             showLabelsOnCanvas={state.showLabelsOnCanvas}
             onSelectPlayer={setSelectedPlayerId}
             onDragPlayer={handleDragPlayer}
-            onToggleMeetLines={() =>
-              setState((prev) => ({ ...prev, showMeetLines: !prev.showMeetLines }))
+            onToggleEliminated={(p) => setState((prev) => togglePlayerEliminated(prev, p))}
+            onToggleKnife={(p) =>
+              setState((prev) =>
+                updatePlayerIdentity(prev, p, { hasKnife: !prev.playersMeta[p]?.hasKnife }),
+              )
             }
             onToggleLabels={() =>
               setState((prev) => ({ ...prev, showLabelsOnCanvas: !prev.showLabelsOnCanvas }))
@@ -457,7 +418,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             onRelayout={handleRelayout}
           />
 
-          {/* Eliminated players tray */}
+          {/* Eliminated players tray (locked after round finishes) */}
           {analysis.eliminatedBeforeRound.length > 0 && (
             <div className="shrink-0 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 py-1 text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1 font-bold text-slate-700">
@@ -467,13 +428,10 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
               {analysis.eliminatedBeforeRound.map((id) => {
                 const meta = state.playersMeta[id]
                 return (
-                  <button
+                  <span
                     key={`dead-${id}`}
-                    type="button"
-                    disabled={currentRound.frozen}
-                    onClick={() => setState((prev) => togglePlayerEliminated(prev, id))}
-                    title={currentRound.frozen ? `第 ${meta?.eliminatedRound} 轮出局` : '点击撤销出局'}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-500 line-through hover:no-underline hover:text-emerald-700 hover:border-emerald-300 cursor-pointer disabled:cursor-default disabled:hover:line-through disabled:hover:text-slate-500 disabled:hover:border-slate-300"
+                    title={`第 ${meta?.eliminatedRound} 轮出局（已锁定不可恢复）`}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-500 line-through"
                   >
                     {id}号
                     {meta?.claimedRoleName && (
@@ -484,18 +442,17 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
                     <span className="text-[10px] no-underline text-slate-400">
                       R{meta?.eliminatedRound}
                     </span>
-                  </button>
+                  </span>
                 )
               })}
-              {!currentRound.frozen && (
-                <span className="text-[10px] text-slate-400">（点击可复活）</span>
-              )}
+              <span className="text-[10px] text-slate-400">（完结轮次后已锁定）</span>
             </div>
           )}
         </div>
 
         <div className="min-w-0 min-h-0 lg:h-full">
           <PlayerInspector
+            playerCount={state.playerCount}
             playerId={selectedPlayerId}
             round={currentRound}
             playersMeta={state.playersMeta}
@@ -503,11 +460,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             roles={roles}
             onSelectPlayer={setSelectedPlayerId}
             onToggleGroup={(p, t) => setState((prev) => toggleGroupedWith(prev, p, t))}
-            onSyncMutualGroup={(p, t) => setState((prev) => syncBidirectionalGroup(prev, p, t))}
-            onToggleMeet={(p, t) => setState((prev) => toggleMetWith(prev, p, t))}
             onUpdateNote={(p, note) => setState((prev) => updatePlayerNote(prev, p, note))}
-            onToggleSpoken={(p) => setState((prev) => togglePlayerSpoken(prev, p))}
-            onToggleEliminated={(p) => setState((prev) => togglePlayerEliminated(prev, p))}
             onUpdateIdentity={handleUpdateIdentity}
           />
         </div>

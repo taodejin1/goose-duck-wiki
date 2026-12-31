@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Eye, EyeOff, Lock, RotateCcw, Tag } from 'lucide-react'
+import { AlertTriangle, Lock, RotateCcw, Tag } from 'lucide-react'
 import {
   getPlayerColor,
   type BalloonPosition,
@@ -12,13 +12,13 @@ import {
   CANVAS_HEIGHT,
   CANVAS_PADDING,
   CANVAS_WIDTH,
+  LEFT_PANEL_HEIGHT,
+  LEFT_PANEL_TOP,
   LEFT_ZONE_MAX_X,
   LEFT_ZONE_MIN_X,
   RIGHT_ZONE_MAX_X,
   RIGHT_ZONE_MIN_X,
   ZONE_DIVIDER_X,
-  computeLeftZoneSplit,
-  partitionLeftZone,
 } from '../../lib/trackerPhysics'
 
 interface TrackerCanvasProps {
@@ -27,11 +27,11 @@ interface TrackerCanvasProps {
   playersMeta: Record<number, PlayerMeta>
   analysis: RoundAnalysis
   selectedPlayerId: number | null
-  showMeetLines: boolean
   showLabelsOnCanvas: boolean
   onSelectPlayer: (playerId: number) => void
   onDragPlayer: (playerId: number, x: number, y: number, commit: boolean) => void
-  onToggleMeetLines: () => void
+  onToggleEliminated: (playerId: number) => void
+  onToggleKnife: (playerId: number) => void
   onToggleLabels: () => void
   onRelayout: () => void
 }
@@ -249,7 +249,7 @@ function computeIdentityBadgeBox(
   const width = Math.max(38, Math.ceil(measureLabelUnits(text) * 10 + 14))
   const height = 19
   const rx = 9.5
-  const gap = BALLOON_RADIUS + 7
+  const gap = BALLOON_RADIUS + 5
 
   const partners = analysis.mutualPartners[id] ?? []
   const hasHorizRight = partners.some(
@@ -444,158 +444,72 @@ function computeMutualArrowGeometry(
   }
 }
 
-interface MeetEdgeGeometry {
-  d: string
-  startHeadPoints: string | null
-  endHeadPoints: string | null
-  midX: number
-  midY: number
-}
-
-function buildArrowPolygon(
-  tipX: number,
-  tipY: number,
-  dirX: number,
-  dirY: number,
-  headLen: number,
-  headHalfW: number,
-): string {
-  const baseX = tipX - dirX * headLen
-  const baseY = tipY - dirY * headLen
-  const perpX = -dirY
-  const perpY = dirX
-  return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${(baseX + perpX * headHalfW).toFixed(1)},${(baseY + perpY * headHalfW).toFixed(1)} ${(baseX - perpX * headHalfW).toFixed(1)},${(baseY - perpY * headHalfW).toFixed(1)}`
-}
-
-function buildWavyQuadraticPath(
-  sx: number,
-  sy: number,
-  cx: number,
-  cy: number,
-  ex: number,
-  ey: number,
-  isCurved: boolean,
-  amp: number,
-): string {
-  const evalPt = (t: number) => {
-    if (!isCurved) {
-      return { x: sx + (ex - sx) * t, y: sy + (ey - sy) * t }
-    }
-    const mt = 1 - t
-    return {
-      x: mt * mt * sx + 2 * mt * t * cx + t * t * ex,
-      y: mt * mt * sy + 2 * mt * t * cy + t * t * ey,
-    }
-  }
-
-  let curveLen = 0
-  let prev = evalPt(0)
-  for (let i = 1; i <= 20; i += 1) {
-    const pt = evalPt(i / 20)
-    curveLen += Math.hypot(pt.x - prev.x, pt.y - prev.y)
-    prev = pt
-  }
-
-  const cycles = Math.max(2, Math.round(curveLen / 18))
-  const steps = Math.max(24, Math.min(200, Math.round(curveLen / 3)))
-  const parts: string[] = []
-
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps
-    const pt = evalPt(t)
-    const tx = isCurved ? 2 * (1 - t) * (cx - sx) + 2 * t * (ex - cx) : ex - sx
-    const ty = isCurved ? 2 * (1 - t) * (cy - sy) + 2 * t * (ey - cy) : ey - sy
-    const tLen = Math.hypot(tx, ty) || 1
-    const normX = -ty / tLen
-    const normY = tx / tLen
-    const env = Math.min(1, Math.min(t, 1 - t) / 0.12)
-    const offset = amp * env * Math.sin(2 * Math.PI * cycles * t)
-    const x = pt.x + normX * offset
-    const y = pt.y + normY * offset
-    parts.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`)
-  }
-
-  return parts.join(' ')
-}
-
-function computeMeetEdgeGeometry(
-  p1: BalloonPosition,
-  p2: BalloonPosition,
-  mutual: boolean,
-): MeetEdgeGeometry {
-  const dx = p2.x - p1.x
-  const dy = p2.y - p1.y
-  const dist = Math.hypot(dx, dy) || 1
-  const nx = dx / dist
-  const ny = dy / dist
-  const startPad = BALLOON_RADIUS + (mutual ? 4 : 3)
-  const endPad = BALLOON_RADIUS + 4
-  const startX = p1.x + nx * startPad
-  const startY = p1.y + ny * startPad
-  const endX = p2.x - nx * endPad
-  const endY = p2.y - ny * endPad
-  const tipSpan = Math.hypot(endX - startX, endY - startY)
-
-  if (tipSpan < 14) {
-    return {
-      d: `M ${startX.toFixed(1)} ${startY.toFixed(1)} L ${endX.toFixed(1)} ${endY.toFixed(1)}`,
-      startHeadPoints: null,
-      endHeadPoints: null,
-      midX: (startX + endX) / 2,
-      midY: (startY + endY) / 2,
-    }
-  }
-
-  const isLong = dist > 220
-  const arc = isLong ? -Math.min(72, dist * 0.14) : 0
+function pickClearCurveControlPoint(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  nx: number,
+  ny: number,
+  defaultAmp: number,
+  obstacles: BalloonPosition[],
+): { ctrlX: number; ctrlY: number } {
   const midX = (startX + endX) / 2
   const midY = (startY + endY) / 2
-  const ctrlX = midX - ny * arc
-  const ctrlY = midY + nx * arc
-  const curveMidX = isLong ? 0.25 * startX + 0.5 * ctrlX + 0.25 * endX : midX
-  const curveMidY = isLong ? 0.25 * startY + 0.5 * ctrlY + 0.25 * endY : midY
+  const sign = defaultAmp >= 0 ? 1 : -1
+  const base = Math.abs(defaultAmp)
+  const candidates = [
+    sign * base,
+    -sign * base,
+    sign * 75,
+    -sign * 75,
+    sign * 130,
+    -sign * 130,
+    sign * 190,
+    -sign * 190,
+    sign * 250,
+    -sign * 250,
+    sign * 320,
+    -sign * 320,
+  ]
+  const safeClearance = BALLOON_RADIUS + 18
 
-  const t0dx = isLong ? ctrlX - startX : endX - startX
-  const t0dy = isLong ? ctrlY - startY : endY - startY
-  const t0len = Math.hypot(t0dx, t0dy) || 1
-  const tan0x = t0dx / t0len
-  const tan0y = t0dy / t0len
+  let best = {
+    ctrlX: midX - ny * defaultAmp,
+    ctrlY: Math.max(42, Math.min(CANVAS_HEIGHT - 20, midY + nx * defaultAmp)),
+  }
+  let bestScore = -Infinity
 
-  const t1dx = isLong ? endX - ctrlX : endX - startX
-  const t1dy = isLong ? endY - ctrlY : endY - startY
-  const t1len = Math.hypot(t1dx, t1dy) || 1
-  const tan1x = t1dx / t1len
-  const tan1y = t1dy / t1len
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const amp = candidates[idx]
+    const cx = Math.max(24, Math.min(CANVAS_WIDTH - 24, midX - ny * amp))
+    const cy = Math.max(42, Math.min(CANVAS_HEIGHT - 20, midY + nx * amp))
 
-  // ~2x enlarged arrowheads (old marker rendered ~9.7px × 7.6px)
-  const headLen = Math.min(18, Math.max(10, tipSpan * (mutual ? 0.28 : 0.34)))
-  const headHalfW = headLen * 0.45
+    let minDist = Infinity
+    for (const obs of obstacles) {
+      for (let s = 1; s <= 23; s += 1) {
+        const t = s / 24
+        const mt = 1 - t
+        const px = mt * mt * startX + 2 * mt * t * cx + t * t * endX
+        const py = mt * mt * startY + 2 * mt * t * cy + t * t * endY
+        const d = Math.hypot(px - obs.x, py - obs.y)
+        if (d < minDist) minDist = d
+      }
+    }
 
-  const startHeadPoints = mutual
-    ? buildArrowPolygon(startX, startY, -tan0x, -tan0y, headLen, headHalfW)
-    : null
-  const endHeadPoints = buildArrowPolygon(endX, endY, tan1x, tan1y, headLen, headHalfW)
+    if (idx === 0 && minDist >= safeClearance) {
+      return { ctrlX: cx, ctrlY: cy }
+    }
 
-  const tuck = Math.min(2.5, headLen * 0.16)
-  const shaftSX = mutual ? startX + tan0x * (headLen - tuck) : startX
-  const shaftSY = mutual ? startY + tan0y * (headLen - tuck) : startY
-  const shaftEX = endX - tan1x * (headLen - tuck)
-  const shaftEY = endY - tan1y * (headLen - tuck)
-
-  if (mutual) {
-    const sMidX = (shaftSX + shaftEX) / 2
-    const sMidY = (shaftSY + shaftEY) / 2
-    const sCtrlX = sMidX - ny * (arc * 0.85)
-    const sCtrlY = sMidY + nx * (arc * 0.85)
-    const amp = Math.min(4, Math.max(2.6, tipSpan * 0.045))
-    const d = buildWavyQuadraticPath(shaftSX, shaftSY, sCtrlX, sCtrlY, shaftEX, shaftEY, isLong, amp)
-    return { d, startHeadPoints, endHeadPoints, midX: curveMidX, midY: curveMidY }
+    // Prefer curves that fully clear obstacles while keeping deviation gentle
+    const score = minDist >= safeClearance ? 1000 - idx * 35 : minDist - idx * 1.5
+    if (score > bestScore) {
+      bestScore = score
+      best = { ctrlX: cx, ctrlY: cy }
+    }
   }
 
-  const d = isLong
-    ? `M ${shaftSX.toFixed(1)} ${shaftSY.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${shaftEX.toFixed(1)} ${shaftEY.toFixed(1)}`
-    : `M ${shaftSX.toFixed(1)} ${shaftSY.toFixed(1)} L ${shaftEX.toFixed(1)} ${shaftEY.toFixed(1)}`
-  return { d, startHeadPoints, endHeadPoints, midX: curveMidX, midY: curveMidY }
+  return best
 }
 
 export function TrackerCanvas({
@@ -604,16 +518,17 @@ export function TrackerCanvas({
   playersMeta,
   analysis,
   selectedPlayerId,
-  showMeetLines,
   showLabelsOnCanvas,
   onSelectPlayer,
   onDragPlayer,
-  onToggleMeetLines,
+  onToggleEliminated,
+  onToggleKnife,
   onToggleLabels,
   onRelayout,
 }: TrackerCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
+  const lastClickRef = useRef<{ id: number; time: number } | null>(null)
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
 
@@ -664,7 +579,18 @@ export function TrackerCanvas({
     }
 
     if (!drag.moved) {
+      const now = Date.now()
+      const isDoubleTap =
+        lastClickRef.current?.id === drag.playerId && now - lastClickRef.current.time < 420
       onSelectPlayer(drag.playerId)
+      if (isDoubleTap) {
+        lastClickRef.current = null
+        if (!round.frozen && !analysis.eliminatedThisRound.has(drag.playerId)) {
+          onToggleKnife(drag.playerId)
+        }
+      } else {
+        lastClickRef.current = { id: drag.playerId, time: now }
+      }
     } else if (!round.frozen && svg) {
       const pt = getSvgPoint(svg, e.clientX, e.clientY)
       const nextX = clampCoord(pt.x + drag.offsetX, CANVAS_WIDTH)
@@ -676,20 +602,11 @@ export function TrackerCanvas({
     setDraggingId(null)
   }
 
-  const usedArrowIds = new Set<number>()
-  for (const edge of analysis.oneWayGroups) {
-    usedArrowIds.add(edge.from)
-  }
-
-  const { soloIds: leftSoloIds, suspectIds: leftSuspectIds } = partitionLeftZone(analysis)
-  const leftSplit = computeLeftZoneSplit(leftSoloIds, leftSuspectIds)
-
   const focusId = hoveredId ?? selectedPlayerId
   const focusHasEdges =
     focusId !== null &&
     (analysis.mutualGroups.some((e) => e.a === focusId || e.b === focusId) ||
-      analysis.oneWayGroups.some((e) => e.from === focusId || e.to === focusId) ||
-      (showMeetLines && analysis.meetEdges.some((e) => e.from === focusId || e.to === focusId)))
+      analysis.oneWayGroups.some((e) => e.from === focusId || e.to === focusId))
 
   const getEdgeOpacity = (a: number, b: number, baseOpacity: number): { opacity: number; focused: boolean } => {
     if (!focusHasEdges || focusId === null) {
@@ -701,66 +618,77 @@ export function TrackerCanvas({
 
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden flex flex-col flex-1 min-h-0">
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 bg-slate-50/70 px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-3.5 text-xs sm:text-[13px] text-slate-700">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="inline-block h-3 w-3 rounded-sm bg-slate-200 border border-slate-300" />
-            左：单走/孤证
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-            <svg width="26" height="12" viewBox="0 0 26 12" className="shrink-0" aria-hidden="true">
-              <line x1="6" y1="6" x2="20" y2="6" stroke="#10b981" strokeWidth="4" strokeLinecap="butt" />
-              <polygon points="0.5,6 8,1 8,11" fill="#10b981" />
-              <polygon points="25.5,6 18,1 18,11" fill="#10b981" />
-            </svg>
-            右：互认抱团
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-amber-700">
-            <svg width="24" height="12" viewBox="0 0 24 12" className="shrink-0" aria-hidden="true">
-              <line x1="0" y1="6" x2="17" y2="6" stroke="#f59e0b" strokeWidth="2.8" />
-              <polygon points="23.5,6 16,1.5 16,10.5" fill="#f59e0b" />
-            </svg>
-            单向抱团
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-sky-700">
-            <svg width="28" height="12" viewBox="0 0 28 12" className="shrink-0" aria-hidden="true">
-              <path
-                d="M 5 6 Q 8 2.5, 11 6 T 17 6 T 23 6"
-                fill="none"
-                stroke="#0284c7"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-              />
-              <polygon points="0.5,6 6.5,2 6.5,10" fill="#0284c7" />
-              <polygon points="27.5,6 21.5,2 21.5,10" fill="#0284c7" />
-            </svg>
-            互为偶遇
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-sky-600">
-            <svg width="24" height="12" viewBox="0 0 24 12" className="shrink-0" aria-hidden="true">
-              <line x1="0" y1="6" x2="17" y2="6" stroke="#0ea5e9" strokeWidth="1.9" strokeDasharray="2.5 3.5" strokeLinecap="round" />
-              <polygon points="23.5,6 16.5,1.8 16.5,10.2" fill="#0ea5e9" />
-            </svg>
-            偶遇
-          </span>
+      <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-slate-200/80 bg-slate-50/70 px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap text-xs sm:text-[13px]">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-bold text-amber-700">
+              <AlertTriangle className="h-4 w-4" />
+              单保({analysis.suspectSoloIds.length})
+            </span>
+            {analysis.suspectSoloIds.length === 0 ? (
+              <span className="text-xs text-slate-400">无</span>
+            ) : (
+              analysis.suspectSoloIds.map((id) => {
+                const c = getPlayerColor(id)
+                const streak = analysis.consecutiveSoloByPlayer[id] ?? 0
+                return (
+                  <button
+                    key={`sus-${id}`}
+                    type="button"
+                    onClick={() => onSelectPlayer(id)}
+                    style={{ backgroundColor: c.bg, color: c.text }}
+                    className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-2xs hover:scale-105 cursor-pointer"
+                  >
+                    {id}
+                    {streak >= 2 ? `·连${streak}` : '号'}
+                  </button>
+                )
+              })
+            )}
+          </div>
+
+          <span className="mx-5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+              <AlertTriangle className="h-4 w-4" />
+              未互保({analysis.contradictions.length})
+            </span>
+            {analysis.contradictions.length === 0 ? (
+              <span className="text-xs text-slate-400">无</span>
+            ) : (
+              <>
+                {analysis.contradictions.slice(0, 6).map((item) => (
+                  <button
+                    key={`c-${item.from}-${item.to}`}
+                    type="button"
+                    onClick={() => onSelectPlayer(item.from)}
+                    className="rounded-full border border-amber-300 bg-amber-50/70 px-2.5 py-0.5 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {item.from}→{item.to}未互保
+                  </button>
+                ))}
+                {analysis.contradictions.length > 6 && (
+                  <span
+                    title={analysis.contradictions
+                      .slice(6)
+                      .map((item) => item.message)
+                      .join('\n')}
+                    className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-700"
+                  >
+                    +{analysis.contradictions.length - 6}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleMeetLines}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer ${
-              showMeetLines
-                ? 'border-slate-300 bg-white text-slate-800 shadow-2xs'
-                : 'border-slate-200 bg-slate-100 text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            {showMeetLines ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-            偶遇箭头
-          </button>
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={onToggleLabels}
+            title="显示/隐藏画布上的备注补充胶囊"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer ${
               showLabelsOnCanvas
                 ? 'border-slate-300 bg-white text-slate-800 shadow-2xs'
@@ -768,7 +696,7 @@ export function TrackerCanvas({
             }`}
           >
             <Tag className="h-4 w-4" />
-            备注/职业
+            备注
           </button>
           {!round.frozen && (
             <button
@@ -786,7 +714,7 @@ export function TrackerCanvas({
 
       <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-hidden bg-[#f4f7fb]">
         {round.frozen && (
-          <div className="pointer-events-none absolute right-5 top-12 z-10 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/95 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 shadow-xs backdrop-blur-xs">
+          <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-10 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/95 px-3 py-0.5 text-[11px] font-semibold text-indigo-700 shadow-xs backdrop-blur-xs whitespace-nowrap">
             <Lock className="h-3 w-3" />
             第 {round.roundNumber} 轮已冻结 · 只读轨迹回溯
           </div>
@@ -798,7 +726,7 @@ export function TrackerCanvas({
           preserveAspectRatio="xMidYMid meet"
           className="block w-full h-full max-h-full select-none touch-none"
           role="img"
-          aria-label={`第 ${round.roundNumber} 轮左右分区关系图：左侧未互认，右侧互认抱团粗箭头互指`}
+          aria-label={`第 ${round.roundNumber} 轮左右分区关系图：左侧单走区，右侧保护区（区分双向保护与单向保护）`}
         >
           <defs>
             <pattern id="tracker-dot-grid" width="22" height="22" patternUnits="userSpaceOnUse">
@@ -807,75 +735,35 @@ export function TrackerCanvas({
             <filter id="balloon-shadow" x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#0f172a" floodOpacity="0.16" />
             </filter>
-            {Array.from(usedArrowIds).map((id) => {
-              const color = getPlayerColor(id)
-              return (
-                <marker
-                  key={`arrow-${id}`}
-                  id={`arrow-${id}`}
-                  viewBox="0 0 10 10"
-                  refX="8.5"
-                  refY="5"
-                  markerWidth="6.5"
-                  markerHeight="6.5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill={color.bg} />
-                </marker>
-              )
-            })}
-            {analysis.mutualGroups.map((edge) => {
-              const posA = positions[edge.a]
-              const posB = positions[edge.b]
-              if (!posA || !posB) return null
-              const cA = getPlayerColor(edge.a)
-              const cB = getPlayerColor(edge.b)
-              const geom = computeMutualArrowGeometry(posA, posB, edge.overlapStrength)
-              return (
-                <linearGradient
-                  key={`grad-${edge.a}-${edge.b}`}
-                  id={`grad-${edge.a}-${edge.b}`}
-                  gradientUnits="userSpaceOnUse"
-                  x1={geom.baseAX}
-                  y1={geom.baseAY}
-                  x2={geom.baseBX}
-                  y2={geom.baseBY}
-                >
-                  <stop offset="0%" stopColor={cA.bg} />
-                  <stop offset="100%" stopColor={cB.bg} />
-                </linearGradient>
-              )
-            })}
+            <marker
+              id="arrow-oneway"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6.5"
+              markerHeight="6.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#d97706" />
+            </marker>
           </defs>
 
-          {/* Left zone panel(s): unified until suspect_solo appears, then split top/bottom */}
+          {/* 50/50 Two-zone background panels: Left = 单走区, Right = 保护区 */}
           <rect
             x={LEFT_ZONE_MIN_X}
-            y={leftSplit.topPanel.y}
+            y={LEFT_PANEL_TOP}
             width={LEFT_ZONE_MAX_X - LEFT_ZONE_MIN_X}
-            height={leftSplit.topPanel.height}
+            height={LEFT_PANEL_HEIGHT}
             rx={22}
             fill="#ffffff"
             stroke="#e2e8f0"
             strokeWidth="1.5"
           />
-          {leftSplit.hasSplit && leftSplit.bottomPanel && (
-            <rect
-              x={LEFT_ZONE_MIN_X}
-              y={leftSplit.bottomPanel.y}
-              width={LEFT_ZONE_MAX_X - LEFT_ZONE_MIN_X}
-              height={leftSplit.bottomPanel.height}
-              rx={22}
-              fill="rgba(255, 251, 235, 0.72)"
-              stroke="#fcd34d"
-              strokeWidth="1.5"
-            />
-          )}
           <rect
             x={RIGHT_ZONE_MIN_X}
-            y={14}
+            y={LEFT_PANEL_TOP}
             width={RIGHT_ZONE_MAX_X - RIGHT_ZONE_MIN_X}
-            height={CANVAS_HEIGHT - 28}
+            height={LEFT_PANEL_HEIGHT}
             rx={22}
             fill="rgba(240, 253, 244, 0.55)"
             stroke="#a7f3d0"
@@ -883,9 +771,9 @@ export function TrackerCanvas({
           />
           <rect
             x={RIGHT_ZONE_MIN_X}
-            y={14}
+            y={LEFT_PANEL_TOP}
             width={RIGHT_ZONE_MAX_X - RIGHT_ZONE_MIN_X}
-            height={CANVAS_HEIGHT - 28}
+            height={LEFT_PANEL_HEIGHT}
             rx={22}
             fill="url(#tracker-dot-grid)"
             opacity="0.55"
@@ -894,9 +782,9 @@ export function TrackerCanvas({
           {/* Center divider & direction pill */}
           <line
             x1={ZONE_DIVIDER_X}
-            y1={36}
+            y1={28}
             x2={ZONE_DIVIDER_X}
-            y2={CANVAS_HEIGHT - 36}
+            y2={CANVAS_HEIGHT - 28}
             stroke="#94a3b8"
             strokeWidth="1.5"
             strokeDasharray="6 6"
@@ -916,72 +804,37 @@ export function TrackerCanvas({
           </g>
 
           {/* Zone headers */}
-          <g transform={`translate(${LEFT_ZONE_MIN_X + 16}, ${leftSplit.topPanel.y + 21})`}>
-            <rect
-              x="0"
-              y="-12"
-              width={leftSplit.hasSplit ? 116 : 124}
-              height="24"
-              rx="12"
-              fill={leftSplit.hasSplit ? '#fef2f2' : '#f1f5f9'}
-              stroke={leftSplit.hasSplit ? '#fca5a5' : '#cbd5e1'}
-              strokeWidth="1"
-            />
-            <text
-              x="12"
-              y="1"
-              dominantBaseline="central"
-              fontSize="11.5"
-              fontWeight="800"
-              fill={leftSplit.hasSplit ? '#b91c1c' : '#334155'}
-            >
-              单走区（{leftSplit.soloIds.length}人）
+          <g transform={`translate(${LEFT_ZONE_MIN_X + 16}, 32)`}>
+            <rect x="0" y="-12" width="126" height="24" rx="12" fill="#f1f5f9" stroke="#cbd5e1" strokeWidth="1" />
+            <text x="12" y="1" dominantBaseline="central" fontSize="11.5" fontWeight="800" fill="#334155">
+              单走区（{analysis.leftZoneIds.length}人）
             </text>
-            <text
-              x={leftSplit.hasSplit ? 126 : 134}
-              y="1"
-              dominantBaseline="central"
-              fontSize="10.5"
-              fontWeight="500"
-              fill="#64748b"
-            >
-              {leftSplit.hasSplit ? '纯单走 · 暂无任何关联' : '默认在此 · 无双向互认'}
+            <text x="136" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#64748b">
+              没人保 · 也没保人
             </text>
           </g>
 
-          {leftSplit.hasSplit && leftSplit.soloIds.length === 0 && (
+          {analysis.leftZoneIds.length === 0 && (
             <text
               x={(LEFT_ZONE_MIN_X + LEFT_ZONE_MAX_X) / 2}
-              y={leftSplit.topPanel.y + 58}
+              y={CANVAS_HEIGHT / 2 + 12}
               textAnchor="middle"
               dominantBaseline="central"
-              fontSize="11"
+              fontSize="12"
               fontWeight="500"
               fill="#94a3b8"
             >
-              当前暂无纯单走玩家
+              全员均已进入保护区
             </text>
           )}
 
-          {leftSplit.hasSplit && leftSplit.bottomPanel && (
-            <g transform={`translate(${LEFT_ZONE_MIN_X + 16}, ${leftSplit.bottomPanel.y + 21})`}>
-              <rect x="0" y="-12" width="116" height="24" rx="12" fill="#fef3c7" stroke="#fbbf24" strokeWidth="1" />
-              <text x="12" y="1" dominantBaseline="central" fontSize="11.5" fontWeight="800" fill="#b45309">
-                孤证区（{leftSplit.suspectIds.length}人）
-              </text>
-              <text x="126" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#a16207">
-                仅有单向抱团或偶遇 · 尚未互认
-              </text>
-            </g>
-          )}
-
-          <g transform={`translate(${RIGHT_ZONE_MIN_X + 14}, 36)`}>
-            <rect x="0" y="-12" width="196" height="24" rx="12" fill="#dcfce7" stroke="#86efac" strokeWidth="1" />
-            <text x="11" y="1" dominantBaseline="central" fontSize="11" fontWeight="800" fill="#166534">
-              已印证抱团区（{analysis.rightZoneIds.length}人 · {analysis.mutualClusters.length}团）
+          <g transform={`translate(${RIGHT_ZONE_MIN_X + 14}, 32)`}>
+            <rect x="0" y="-12" width="168" height="24" rx="12" fill="#dcfce7" stroke="#86efac" strokeWidth="1" />
+            <text x="12" y="1" dominantBaseline="central" fontSize="11" fontWeight="800" fill="#166534">
+              保护区（{analysis.rightZoneIds.length}人 · {analysis.mutualClusters.length}组）
             </text>
-            <text x="204" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#15803d">
-              互认移入 · 粗箭头互指
+            <text x="178" y="1" dominantBaseline="central" fontSize="10.5" fontWeight="500" fill="#15803d">
+              双向绿箭头 · 单向橙箭头
             </text>
           </g>
 
@@ -1000,10 +853,10 @@ export function TrackerCanvas({
                 strokeDasharray="6 5"
               />
               <text textAnchor="middle" y="-10" fontSize="13.5" fontWeight="700" fill="#166534">
-                暂未出现双向互认抱团
+                暂未出现保护关系
               </text>
               <text textAnchor="middle" y="16" fontSize="11" fontWeight="500" fill="#4b5563">
-                互选「和谁抱团」后自动移入并以粗箭头互指
+                选择「保谁」后自动移入此区（区分双向 / 单向）
               </text>
             </g>
           )}
@@ -1014,8 +867,8 @@ export function TrackerCanvas({
             if (pts.length === 0) return null
             const xs = pts.map((p) => p.x)
             const ys = pts.map((p) => p.y)
-            const padX = analysis.mutualClusters.length >= 3 ? 38 : 44
-            const padTop = analysis.mutualClusters.length >= 5 ? 50 : 58
+            const padX = analysis.mutualClusters.length >= 3 ? 40 : 48
+            const padTop = analysis.mutualClusters.length >= 5 ? 64 : 78
             const padBottom = 38
             let minX = Math.min(...xs) - padX
             let maxX = Math.max(...xs) + padX
@@ -1039,11 +892,14 @@ export function TrackerCanvas({
                 }
               }
             }
+            const tag = cluster.hasOneWay
+              ? `保护组 #${cluster.index} · ${cluster.memberIds.length}人 · 含单向`
+              : `保护组 #${cluster.index} · ${cluster.memberIds.length}人`
+            const tagWidth = Math.ceil(measureLabelUnits(tag) * 10.6 + 22)
             const bx = Math.max(RIGHT_ZONE_MIN_X + 8, minX)
             const by = Math.max(54, minY)
-            const bw = Math.min(RIGHT_ZONE_MAX_X - 8 - bx, maxX - bx)
+            const bw = Math.min(RIGHT_ZONE_MAX_X - 8 - bx, Math.max(maxX - bx, tagWidth + 24))
             const bh = Math.min(CANVAS_HEIGHT - 18 - by, maxY - by)
-            const tag = `互认团 #${cluster.index} · ${cluster.memberIds.length}人`
             return (
               <g key={`cluster-box-${cluster.index}`}>
                 <rect
@@ -1052,13 +908,28 @@ export function TrackerCanvas({
                   width={Math.max(bw, 120)}
                   height={Math.max(bh, 100)}
                   rx={24}
-                  fill="rgba(255,255,255,0.78)"
-                  stroke="#6ee7b7"
+                  fill="rgba(255,255,255,0.82)"
+                  stroke={cluster.hasOneWay ? '#fcd34d' : '#6ee7b7'}
                   strokeWidth="1.8"
                 />
                 <g transform={`translate(${bx + 12}, ${by + 12})`}>
-                  <rect x="0" y="-9" width={tag.length * 7.8 + 14} height="18" rx="9" fill="#d1fae5" />
-                  <text x="8" y="0.5" dominantBaseline="central" fontSize="10" fontWeight="800" fill="#065f46">
+                  <rect
+                    x="0"
+                    y="-9"
+                    width={tagWidth}
+                    height="18"
+                    rx="9"
+                    fill={cluster.hasOneWay ? '#fef3c7' : '#d1fae5'}
+                  />
+                  <text
+                    x={tagWidth / 2}
+                    y="0.5"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="10"
+                    fontWeight="800"
+                    fill={cluster.hasOneWay ? '#b45309' : '#065f46'}
+                  >
                     {tag}
                   </text>
                 </g>
@@ -1066,78 +937,52 @@ export function TrackerCanvas({
             )
           })}
 
-          {/* Layer 1: Meet arrows (cool sky-blue, wavy for mutual / dotted for one-way, 2x arrowheads + "遇" badge) */}
-          {showMeetLines &&
-            analysis.meetEdges.map((edge) => {
-              const p1 = positions[edge.from]
-              const p2 = positions[edge.to]
-              if (!p1 || !p2) return null
-              const geom = computeMeetEdgeGeometry(p1, p2, edge.mutual)
-              const strokeColor = edge.mutual ? '#0284c7' : '#0ea5e9'
-              const badgeStroke = edge.mutual ? '#0284c7' : '#38bdf8'
-              const badgeText = edge.mutual ? '#0369a1' : '#0284c7'
-              const { opacity, focused } = getEdgeOpacity(edge.from, edge.to, edge.mutual ? 0.68 : 0.56)
-              return (
-                <g
-                  key={`meet-${edge.a}-${edge.b}`}
-                  style={{ opacity, transition: 'opacity 180ms ease' }}
-                >
-                  <path
-                    d={geom.d}
-                    fill="none"
-                    stroke={strokeColor}
-                    strokeWidth={(edge.mutual ? 2.1 : 1.9) + (focused ? 0.5 : 0)}
-                    strokeDasharray={edge.mutual ? undefined : '3.5 5.5'}
-                    strokeLinecap="round"
-                    strokeLinejoin={edge.mutual ? 'round' : undefined}
-                  />
-                  {geom.startHeadPoints && (
-                    <polygon points={geom.startHeadPoints} fill={strokeColor} />
-                  )}
-                  {geom.endHeadPoints && (
-                    <polygon points={geom.endHeadPoints} fill={strokeColor} />
-                  )}
-                  <g transform={`translate(${geom.midX}, ${geom.midY})`}>
-                    <circle r="7.5" fill="#f0f9ff" stroke={badgeStroke} strokeWidth="1.4" />
-                    <text
-                      textAnchor="middle"
-                      y="0.5"
-                      dominantBaseline="central"
-                      fontSize="8.5"
-                      fontWeight="800"
-                      fill={badgeText}
-                    >
-                      遇
-                    </text>
-                  </g>
-                </g>
-              )
-            })}
-
-          {/* Layer 2: One-way group arrows (ALWAYS solid warm line, distinct from cool non-solid meet lines) */}
+          {/* Layer 1: One-way protection arrows (unified amber solid, "单向保护" pill) */}
           {analysis.oneWayGroups.map((edge) => {
             const pFrom = positions[edge.from]
             const pTo = positions[edge.to]
             if (!pFrom || !pTo) return null
-            const color = getPlayerColor(edge.from)
             const dx = pTo.x - pFrom.x
             const dy = pTo.y - pFrom.y
             const dist = Math.hypot(dx, dy) || 1
             const nx = dx / dist
             const ny = dy / dist
-            const startX = pFrom.x + nx * (BALLOON_RADIUS + 4)
-            const startY = pFrom.y + ny * (BALLOON_RADIUS + 4)
-            const endX = pTo.x - nx * (BALLOON_RADIUS + 8)
-            const endY = pTo.y - ny * (BALLOON_RADIUS + 8)
-            const midX = (startX + endX) / 2
-            const midY = (startY + endY) / 2
-            const curveAmp = dist > 220 ? (edge.isContradiction ? -34 : -24) : edge.isContradiction ? 18 : 12
-            const ctrlX = midX - ny * curveAmp
-            const ctrlY = midY + nx * curveAmp
+            const startX = pFrom.x + nx * (BALLOON_RADIUS + 3)
+            const startY = pFrom.y + ny * (BALLOON_RADIUS + 3)
+            const endX = pTo.x - nx * (BALLOON_RADIUS + 5)
+            const endY = pTo.y - ny * (BALLOON_RADIUS + 5)
+            const defaultAmp = dist > 220 ? -24 : 0
+            const obstacles = analysis.activeIds
+              .filter((oid) => oid !== edge.from && oid !== edge.to && positions[oid])
+              .map((oid) => positions[oid])
+            const { ctrlX, ctrlY } =
+              defaultAmp === 0 &&
+              obstacles.every((o) => {
+                for (let s = 1; s <= 11; s += 1) {
+                  const t = s / 12
+                  const px = startX + (endX - startX) * t
+                  const py = startY + (endY - startY) * t
+                  if (Math.hypot(px - o.x, py - o.y) < BALLOON_RADIUS + 16) return false
+                }
+                return true
+              })
+                ? { ctrlX: (startX + endX) / 2, ctrlY: (startY + endY) / 2 }
+                : pickClearCurveControlPoint(
+                    startX,
+                    startY,
+                    endX,
+                    endY,
+                    nx,
+                    ny,
+                    defaultAmp || 28,
+                    obstacles,
+                  )
             const labelX = 0.25 * startX + 0.5 * ctrlX + 0.25 * endX
             const labelY = 0.25 * startY + 0.5 * ctrlY + 0.25 * endY
-            const { opacity, focused } = getEdgeOpacity(edge.from, edge.to, 0.94)
-            const strokeW = (edge.isContradiction ? 3 : 2.5) + (focused ? 0.6 : 0)
+            const { opacity, focused } = getEdgeOpacity(edge.from, edge.to, 0.96)
+            const strokeW = 2.8 + (focused ? 0.6 : 0)
+            const strokeColor = '#d97706'
+            const pillWidth = 46
 
             return (
               <g
@@ -1148,57 +993,48 @@ export function TrackerCanvas({
                   d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}`}
                   fill="none"
                   stroke="#ffffff"
-                  strokeWidth={strokeW + 2.6}
+                  strokeWidth={strokeW + 3}
                   strokeLinecap="round"
-                  strokeOpacity={0.85}
+                  strokeOpacity={0.9}
                 />
                 <path
                   d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}`}
                   fill="none"
-                  stroke={color.bg}
+                  stroke={strokeColor}
                   strokeWidth={strokeW}
-                  markerEnd={`url(#arrow-${edge.from})`}
+                  markerEnd="url(#arrow-oneway)"
                 />
-                {edge.isContradiction ? (
-                  <g transform={`translate(${labelX}, ${labelY})`}>
-                    <circle r="8.5" fill="#fef3c7" stroke="#f59e0b" strokeWidth="1.8" />
-                    <text
-                      textAnchor="middle"
-                      y="0.5"
-                      dominantBaseline="central"
-                      fontSize="10.5"
-                      fontWeight="900"
-                      fill="#b45309"
-                    >
-                      !
-                    </text>
-                  </g>
-                ) : (
-                  <g transform={`translate(${labelX}, ${labelY})`}>
-                    <circle r="7.5" fill="#fff7ed" stroke={color.bg} strokeWidth="1.5" />
-                    <text
-                      textAnchor="middle"
-                      y="0.5"
-                      dominantBaseline="central"
-                      fontSize="8.5"
-                      fontWeight="900"
-                      fill="#9a3412"
-                    >
-                      团
-                    </text>
-                  </g>
-                )}
+                <g transform={`translate(${labelX}, ${labelY})`}>
+                  <rect
+                    x={-pillWidth / 2}
+                    y={-8.5}
+                    width={pillWidth}
+                    height={17}
+                    rx={8.5}
+                    fill="#fef3c7"
+                    stroke={strokeColor}
+                    strokeWidth="1.4"
+                  />
+                  <text
+                    textAnchor="middle"
+                    y="0.5"
+                    dominantBaseline="central"
+                    fontSize="8.5"
+                    fontWeight="800"
+                    fill="#b45309"
+                  >
+                    单向保护
+                  </text>
+                </g>
               </g>
             )
           })}
 
-          {/* Layer 3: Mutual group thick bidirectional arrows (soft emerald glow + "团" midpoint badge) */}
+          {/* Layer 3: Mutual protection thick emerald bidirectional arrows ("双向保护" pill) */}
           {analysis.mutualGroups.map((edge) => {
             const pA = positions[edge.a]
             const pB = positions[edge.b]
             if (!pA || !pB) return null
-            const cA = getPlayerColor(edge.a)
-            const cB = getPlayerColor(edge.b)
             const geom = computeMutualArrowGeometry(pA, pB, edge.overlapStrength)
             const { opacity, focused } = getEdgeOpacity(edge.a, edge.b, 0.98)
             const midX = (pA.x + pB.x) / 2
@@ -1225,10 +1061,10 @@ export function TrackerCanvas({
                     y1={pA.y}
                     x2={pB.x}
                     y2={pB.y}
-                    stroke={`url(#grad-${edge.a}-${edge.b})`}
+                    stroke="#10b981"
                     strokeWidth={strokeW}
                     strokeLinecap="round"
-                    strokeOpacity={0.95}
+                    strokeOpacity={0.96}
                   />
                 </g>
               )
@@ -1238,18 +1074,18 @@ export function TrackerCanvas({
                 key={`mutual-${edge.a}-${edge.b}`}
                 style={{ opacity, transition: 'opacity 180ms ease' }}
               >
-                {/* Soft emerald aura pass echoing the confirmed grouping zone */}
+                {/* Soft emerald aura pass */}
                 <line
                   x1={geom.shaftAX}
                   y1={geom.shaftAY}
                   x2={geom.shaftBX}
                   y2={geom.shaftBY}
                   stroke="#10b981"
-                  strokeWidth={strokeW + 9}
+                  strokeWidth={strokeW + 8}
                   strokeLinecap="round"
                   strokeOpacity={focused ? 0.34 : 0.2}
                 />
-                {/* White halo pass for crisp separation over crossing lines */}
+                {/* White halo pass */}
                 <line
                   x1={geom.shaftAX}
                   y1={geom.shaftAY}
@@ -1264,43 +1100,52 @@ export function TrackerCanvas({
                   points={geom.headAPoints}
                   fill="#ffffff"
                   stroke="#ffffff"
-                  strokeWidth="3.2"
+                  strokeWidth="3"
                   strokeLinejoin="round"
                 />
                 <polygon
                   points={geom.headBPoints}
                   fill="#ffffff"
                   stroke="#ffffff"
-                  strokeWidth="3.2"
+                  strokeWidth="3"
                   strokeLinejoin="round"
                 />
 
-                {/* Foreground gradient shaft + solid color arrowheads */}
+                {/* Foreground solid emerald shaft + arrowheads */}
                 <line
                   x1={geom.shaftAX}
                   y1={geom.shaftAY}
                   x2={geom.shaftBX}
                   y2={geom.shaftBY}
-                  stroke={`url(#grad-${edge.a}-${edge.b})`}
+                  stroke="#10b981"
                   strokeWidth={strokeW}
                   strokeLinecap="butt"
                   strokeOpacity={0.98}
                 />
-                <polygon points={geom.headAPoints} fill={cA.bg} />
-                <polygon points={geom.headBPoints} fill={cB.bg} />
+                <polygon points={geom.headAPoints} fill="#059669" />
+                <polygon points={geom.headBPoints} fill="#059669" />
 
-                {/* Midpoint semantic badge */}
+                {/* Midpoint "双向保护" pill */}
                 <g transform={`translate(${midX}, ${midY})`}>
-                  <circle r="7.5" fill="#059669" stroke="#ffffff" strokeWidth="1.5" />
+                  <rect
+                    x={-23}
+                    y={-8.5}
+                    width={46}
+                    height={17}
+                    rx={8.5}
+                    fill="#059669"
+                    stroke="#ffffff"
+                    strokeWidth="1.5"
+                  />
                   <text
                     textAnchor="middle"
                     y="0.5"
                     dominantBaseline="central"
                     fontSize="8.5"
-                    fontWeight="900"
+                    fontWeight="800"
                     fill="#ffffff"
                   >
-                    团
+                    双向保护
                   </text>
                 </g>
               </g>
@@ -1318,10 +1163,6 @@ export function TrackerCanvas({
             const isDeadNow = analysis.eliminatedThisRound.has(id)
             const soloLevel = analysis.soloByPlayer[id] ?? 'none'
             const isDragging = draggingId === id
-
-            const groupedDots = (entry?.groupedWith ?? [])
-              .filter((targetId) => analysis.activeIds.includes(targetId))
-              .slice(0, 4)
 
             const identityBox = computeIdentityBadgeBox(id, pos, meta, analysis, positions)
             const labelBox = showLabelsOnCanvas
@@ -1341,45 +1182,27 @@ export function TrackerCanvas({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
+                onClick={(e) => e.stopPropagation()}
                 role="button"
-                aria-label={`${id}号玩家${isDeadNow ? '（本轮出局）' : soloLevel === 'pure_solo' ? '（单走）' : soloLevel === 'suspect_solo' ? '（孤证）' : '（已互认抱团）'}${isKnife ? '（带刀）' : ''}`}
+                aria-label={`${id}号玩家${isDeadNow ? '（本轮出局）' : soloLevel === 'pure_solo' ? '（单走）' : soloLevel === 'suspect_solo' ? '（单保）' : '（互保）'}${isKnife ? '（带刀）' : ''}`}
               >
-                {/* Solo warning dashed halo */}
-                {!isDeadNow && soloLevel === 'pure_solo' && (
-                  <circle
-                    r={BALLOON_RADIUS + 6}
-                    fill="rgba(239,68,68,0.05)"
-                    stroke="#ef4444"
-                    strokeWidth="2"
-                    strokeDasharray="5 4"
-                  />
-                )}
-                {!isDeadNow && soloLevel === 'suspect_solo' && (
-                  <circle
-                    r={BALLOON_RADIUS + 6}
-                    fill="rgba(245,158,11,0.06)"
-                    stroke="#f59e0b"
-                    strokeWidth="2"
-                    strokeDasharray="4 4"
-                  />
-                )}
-
-                {/* Selected ring */}
+                {/* Selected ring: single crisp contour hugging the balloon */}
                 {isSelected && (
                   <circle
-                    r={BALLOON_RADIUS + 9}
+                    r={BALLOON_RADIUS + 4}
                     fill="none"
                     stroke="#0f172a"
                     strokeWidth="2.5"
+                    strokeOpacity="0.9"
                   />
                 )}
 
-                {/* Main balloon body */}
+                {/* Main balloon body: thinner white rim, clean shadow */}
                 <circle
                   r={BALLOON_RADIUS}
                   fill={isDeadNow ? '#94a3b8' : color.bg}
                   stroke="#ffffff"
-                  strokeWidth="3"
+                  strokeWidth="1.5"
                   filter="url(#balloon-shadow)"
                 />
 
@@ -1397,7 +1220,7 @@ export function TrackerCanvas({
 
                 {/* Player number */}
                 <text
-                  y={groupedDots.length > 0 ? -2.5 : 0}
+                  y={0}
                   textAnchor="middle"
                   dominantBaseline="central"
                   fontSize="19"
@@ -1407,28 +1230,46 @@ export function TrackerCanvas({
                   {id}
                 </text>
 
-                {/* Outgoing grouped partner dots */}
-                {groupedDots.length > 0 && (
-                  <g transform="translate(0, 14)">
-                    {groupedDots.map((targetId, idx) => {
-                      const dotSpacing = 8
-                      const startX = -((groupedDots.length - 1) * dotSpacing) / 2
-                      return (
-                        <circle
-                          key={`dot-${id}-${targetId}`}
-                          cx={startX + idx * dotSpacing}
-                          cy={0}
-                          r={3.2}
-                          fill={getPlayerColor(targetId).bg}
-                          stroke="#ffffff"
-                          strokeWidth="1.1"
-                        />
-                      )
-                    })}
+                {/* Selected-balloon quick elimination toggle pill (top-center, editable rounds only) */}
+                {isSelected && !round.frozen && (
+                  <g
+                    transform={`translate(${isKnife ? -6 : 0}, ${-BALLOON_RADIUS - 19})`}
+                    className="cursor-pointer group"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={isDeadNow ? `取消${id}号出局` : `标记${id}号出局`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onToggleEliminated(id)
+                    }}
+                  >
+                    <rect
+                      x={isDeadNow ? -26 : -22}
+                      y={-10}
+                      width={isDeadNow ? 52 : 44}
+                      height={20}
+                      rx={10}
+                      fill={isDeadNow ? '#059669' : '#0f172a'}
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                      className={isDeadNow ? 'transition-colors group-hover:fill-emerald-700' : 'transition-colors group-hover:fill-rose-600'}
+                    />
+                    <text
+                      textAnchor="middle"
+                      y="0.5"
+                      dominantBaseline="central"
+                      fontSize="9.5"
+                      fontWeight="800"
+                      fill="#ffffff"
+                    >
+                      {isDeadNow ? '取消出局' : '标出局'}
+                    </text>
                   </g>
                 )}
 
-                {/* Corner status badge: eliminated or knife carrier */}
+                {/* Corner status badge: eliminated or knife carrier (clickable to cancel knife; double-click balloon toggles directly) */}
                 {isDeadNow ? (
                   <g transform={`translate(${BALLOON_RADIUS - 2}, ${-BALLOON_RADIUS + 2})`}>
                     <rect
@@ -1452,17 +1293,34 @@ export function TrackerCanvas({
                     </text>
                   </g>
                 ) : isKnife ? (
-                  <g transform={`translate(${BALLOON_RADIUS - 2}, ${-BALLOON_RADIUS + 2})`}>
-                    <title>已标记带刀</title>
+                  <g
+                    transform={`translate(${BALLOON_RADIUS - 2}, ${-BALLOON_RADIUS + 2})`}
+                    className={!round.frozen ? 'cursor-pointer group' : undefined}
+                    role={!round.frozen ? 'button' : undefined}
+                    tabIndex={!round.frozen ? 0 : undefined}
+                    aria-label={!round.frozen ? `取消${id}号带刀` : '已标记带刀'}
+                    onPointerDown={!round.frozen ? (e) => e.stopPropagation() : undefined}
+                    onPointerUp={!round.frozen ? (e) => e.stopPropagation() : undefined}
+                    onClick={
+                      !round.frozen
+                        ? (e) => {
+                            e.stopPropagation()
+                            onToggleKnife(id)
+                          }
+                        : undefined
+                    }
+                  >
+                    <title>{!round.frozen ? '已标记带刀（点击取消）' : '已标记带刀'}</title>
                     <rect
                       x={-21}
                       y={-9.5}
-                      width={42}
+                      width={hoveredId === id && !round.frozen ? 52 : 42}
                       height={19}
                       rx={9.5}
                       fill="#dc2626"
                       stroke="#ffffff"
                       strokeWidth="1.6"
+                      className={!round.frozen ? 'transition-colors group-hover:fill-red-700' : undefined}
                     />
                     <path
                       d="M -14.5 3.5 L -11.5 0.5 M -12.8 -0.8 L -9.2 2.8 M -11.5 0.5 L -6.5 -4.5 L -5.5 -4.5 L -5.5 -3.5 L -10.5 1.5"
@@ -1483,26 +1341,18 @@ export function TrackerCanvas({
                     >
                       带刀
                     </text>
+                    {hoveredId === id && !round.frozen && (
+                      <path
+                        d="M 20 -2.6 L 25.2 2.6 M 25.2 -2.6 L 20 2.6"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        opacity="0.92"
+                      />
+                    )}
                   </g>
                 ) : null}
-
-                {/* Alignment tiny dot on top-left when guessed */}
-                {meta?.alignment && meta.alignment !== 'unknown' && (
-                  <circle
-                    cx={-BALLOON_RADIUS + 5}
-                    cy={-BALLOON_RADIUS + 5}
-                    r={5.5}
-                    fill={
-                      meta.alignment === 'goose'
-                        ? '#10b981'
-                        : meta.alignment === 'duck'
-                          ? '#dc2626'
-                          : '#f59e0b'
-                    }
-                    stroke="#ffffff"
-                    strokeWidth="1.8"
-                  />
-                )}
 
                 {/* Identity / role guess badge placed beside the balloon, colored by danger level */}
                 {identityBox && (

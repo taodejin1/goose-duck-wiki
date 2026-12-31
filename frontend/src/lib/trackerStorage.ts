@@ -234,37 +234,26 @@ export function togglePlayerSpoken(state: TrackerState, playerId: number): Track
 
 export function togglePlayerEliminated(state: TrackerState, playerId: number): TrackerState {
   const currentRound = state.rounds[state.activeRoundIndex]
-  if (!currentRound) return state
+  if (!currentRound || currentRound.frozen) return state
   const meta = state.playersMeta[playerId]
   if (!meta) return state
+
+  // Players eliminated in a finished (earlier) round cannot be revived
+  if (
+    meta.status === 'dead' &&
+    meta.eliminatedRound !== null &&
+    meta.eliminatedRound < currentRound.roundNumber
+  ) {
+    return state
+  }
 
   const isCurrentlyDead = meta.status === 'dead'
   const nextMeta: PlayerMeta = isCurrentlyDead
     ? { ...meta, status: 'alive', eliminatedRound: null }
     : { ...meta, status: 'dead', eliminatedRound: currentRound.roundNumber }
 
-  // If reviving into the current round, ensure they have a position and entry.
-  const nextRounds = state.rounds.map((r, idx) => {
-    if (!isCurrentlyDead || idx !== state.activeRoundIndex) return r
-    if (r.positions[playerId]) return r
-    return {
-      ...r,
-      entries: r.entries[playerId]
-        ? r.entries
-        : {
-            ...r.entries,
-            [playerId]: { playerId, groupedWith: [], metWith: [], note: '', hasSpoken: false },
-          },
-      positions: {
-        ...r.positions,
-        [playerId]: { x: 287, y: 280, pinned: false },
-      },
-    }
-  })
-
   return {
     ...state,
-    rounds: nextRounds,
     playersMeta: {
       ...state.playersMeta,
       [playerId]: nextMeta,
