@@ -1,13 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   ExternalLink,
   Lock,
   Sword,
-  Users,
 } from 'lucide-react'
 import type { Role } from '../../types/role'
 import {
@@ -26,11 +24,11 @@ interface PlayerInspectorProps {
   playerCount: PlayerCount
   playerId: number | null
   round: TrackerRound
+  prevRound?: TrackerRound
   playersMeta: Record<number, PlayerMeta>
   analysis: RoundAnalysis
   roles: Role[]
   onSelectPlayer: (playerId: number) => void
-  onToggleGroup: (playerId: number, targetId: number) => void
   onUpdateNote: (playerId: number, note: string) => void
   onUpdateIdentity: (
     playerId: number,
@@ -65,19 +63,28 @@ export function PlayerInspector({
   playerCount,
   playerId,
   round,
+  prevRound,
   playersMeta,
   analysis,
   roles,
   onSelectPlayer,
-  onToggleGroup,
   onUpdateNote,
   onUpdateIdentity,
 }: PlayerInspectorProps) {
   const [useFullPool, setUseFullPool] = useState(() => isFullPoolPlayerCount(playerCount))
+  const noteRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
     setUseFullPool(isFullPoolPlayerCount(playerCount))
   }, [playerCount])
+
+  const currentNoteValue = playerId !== null ? (round.entries[playerId]?.note ?? '') : ''
+  useEffect(() => {
+    const el = noteRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(84, Math.max(36, el.scrollHeight))}px`
+  }, [currentNoteValue, playerId])
 
   const currentMeta = playerId !== null ? playersMeta[playerId] : undefined
   const activeFactionFilter: SuspectAlignment =
@@ -141,8 +148,6 @@ export function PlayerInspector({
   const isDeadThisRound = analysis.eliminatedThisRound.has(playerId)
   const soloLevel = analysis.soloByPlayer[playerId] ?? 'none'
   const streak = analysis.consecutiveSoloByPlayer[playerId] ?? 0
-  const mutualList = analysis.mutualPartners[playerId] ?? []
-  const peerIds = analysis.activeIds.filter((id) => id !== playerId)
 
   const currentIdx = analysis.activeIds.indexOf(playerId)
   const prevId =
@@ -240,7 +245,7 @@ export function PlayerInspector({
         </div>
       </div>
 
-      <div className="p-3 pr-3.5 space-y-3 flex-1 min-h-0 overflow-y-auto">
+      <div className="p-3 pr-3.5 space-y-2.5 flex-1 min-h-0 overflow-y-auto">
         {round.frozen && (
           <div className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700">
             <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -248,63 +253,42 @@ export function PlayerInspector({
           </div>
         )}
 
-        {/* Section 1: Grouped With */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
-              <Users className="h-4 w-4 text-slate-500" />
-              保谁（几号保几号）
-            </label>
-            <span className="text-xs font-medium text-slate-500">已选 {entry.groupedWith.length}</span>
-          </div>
+        {prevRound && (() => {
+          const prevEntry = prevRound.entries[playerId]
+          const prevGrouped = (prevEntry?.groupedWith ?? []).filter((id) =>
+            analysis.activeIds.includes(id),
+          )
+          const prevNote = prevEntry?.note?.trim() ?? ''
+          const currGroupedKey = entry.groupedWith.slice().sort((a, b) => a - b).join(',')
+          const prevGroupedKey = (prevEntry?.groupedWith ?? []).slice().sort((a, b) => a - b).join(',')
+          const changed = currGroupedKey !== prevGroupedKey
+          return (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2.5 py-1 text-[11px] text-slate-600">
+              <span className="truncate">
+                <strong className="font-bold text-slate-700">上轮(R{prevRound.roundNumber})：</strong>
+                {prevGrouped.length > 0 ? `保 ${prevGrouped.map((id) => `${id}号`).join('、')}` : '未保人'}
+                {prevNote ? ` · “${prevNote}”` : ''}
+              </span>
+              {changed && (
+                <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                  有变动
+                </span>
+              )}
+            </div>
+          )
+        })()}
 
-          <div className="grid grid-cols-5 gap-1.5">
-            {peerIds.map((targetId) => {
-              const targetColor = getPlayerColor(targetId)
-              const selected = entry.groupedWith.includes(targetId)
-              const isMutual = mutualList.includes(targetId)
-              return (
-                <button
-                  key={`grp-${targetId}`}
-                  type="button"
-                  disabled={round.frozen}
-                  onClick={() => onToggleGroup(playerId, targetId)}
-                  aria-pressed={selected}
-                  style={
-                    selected
-                      ? {
-                          backgroundColor: targetColor.bg,
-                          color: targetColor.text,
-                          borderColor: targetColor.bg,
-                        }
-                      : {
-                          backgroundColor: targetColor.softBg,
-                          borderColor: targetColor.border,
-                        }
-                  }
-                  className={`flex h-9 items-center justify-center gap-0.5 rounded-lg border-2 text-[13px] font-black transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
-                    selected ? 'shadow-2xs scale-[1.03]' : 'text-slate-700 hover:brightness-95'
-                  }`}
-                >
-                  {targetId}
-                  {selected && isMutual && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                  {selected && !isMutual && <ArrowRight className="h-3.5 w-3.5 stroke-[2.5]" />}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Section 2: Extra note */}
-        <div className="space-y-2 border-t border-slate-100 pt-2.5">
+        {/* Section 1: Extra note */}
+        <div className="space-y-1.5">
           <label className="block text-[13px] font-bold text-slate-800">备注补充</label>
           <textarea
-            rows={2}
+            ref={noteRef}
+            rows={1}
             disabled={round.frozen}
             value={entry.note}
             onChange={(e) => onUpdateNote(playerId, e.target.value)}
             placeholder="发言要点、所在房间或可疑行为..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[13px] leading-snug text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 disabled:opacity-65"
+            className="w-full resize-none overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-[13px] leading-snug text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500/20 disabled:opacity-65"
           />
           {!round.frozen && (
             <div className="flex flex-wrap gap-1.5">

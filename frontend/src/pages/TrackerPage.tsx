@@ -34,6 +34,8 @@ import {
 import { TrackerCanvas } from '../components/tracker/TrackerCanvas'
 import { PlayerInspector } from '../components/tracker/PlayerInspector'
 
+const MAX_UNDO_STEPS = 20
+
 interface TrackerPageProps {
   onSuccess: (message: string) => void
   onError: (message: string) => void
@@ -45,6 +47,10 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
   const [roles, setRoles] = useState<Role[]>([])
   const [pendingSwitchCount, setPendingSwitchCount] = useState<PlayerCount | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const stateRef = useRef<TrackerState>(state)
+  stateRef.current = state
+  const historyRef = useRef<TrackerState[]>([])
+  const lastNoteUndoRef = useRef<{ playerId: number; time: number } | null>(null)
 
   const currentRound = state.rounds[state.activeRoundIndex] ?? state.rounds[state.rounds.length - 1]
   const analysis = useMemo(
@@ -136,6 +142,43 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
     }
   }, [analysis.activeIds, selectedPlayerId])
 
+  const commitState = useCallback(
+    (updater: (prev: TrackerState) => TrackerState, notePlayerId?: number) => {
+      const prev = stateRef.current
+      const next = updater(prev)
+      if (next === prev) return
+      const now = Date.now()
+      const skipPush =
+        notePlayerId !== undefined &&
+        lastNoteUndoRef.current?.playerId === notePlayerId &&
+        now - lastNoteUndoRef.current.time < 1200
+      if (!skipPush) {
+        historyRef.current = [...historyRef.current.slice(-(MAX_UNDO_STEPS - 1)), prev]
+      }
+      lastNoteUndoRef.current =
+        notePlayerId !== undefined ? { playerId: notePlayerId, time: now } : null
+      stateRef.current = next
+      setState(next)
+    },
+    [],
+  )
+
+  const handleUndo = useCallback(() => {
+    const stack = historyRef.current
+    if (stack.length === 0) return
+    const previous = stack[stack.length - 1]
+    historyRef.current = stack.slice(0, -1)
+    lastNoteUndoRef.current = null
+    const restoredRound = previous.rounds[previous.activeRoundIndex] ?? previous.rounds[previous.rounds.length - 1]
+    if (restoredRound) {
+      positionsRef.current = restoredRound.positions
+      setLivePositions(restoredRound.positions)
+    }
+    stateRef.current = previous
+    setState(previous)
+    onSuccess('已撤销上一步')
+  }, [onSuccess])
+
   // Keyboard shortcuts for fast live-match tracking (ignored inside form inputs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -147,6 +190,11 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault()
+        handleUndo()
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -170,7 +218,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
 
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()
-        setState((prev) =>
+        commitState((prev) =>
           updatePlayerIdentity(prev, selectedPlayerId, {
             hasKnife: !prev.playersMeta[selectedPlayerId]?.hasKnife,
           }),
@@ -180,22 +228,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [analysis.activeIds, selectedPlayerId, currentRound.frozen])
-
-  const handleDragPlayer = useCallback(
-    (playerId: number, x: number, y: number, commit: boolean) => {
-      const next = {
-        ...positionsRef.current,
-        [playerId]: { x, y, pinned: true },
-      }
-      positionsRef.current = next
-      setLivePositions(next)
-      if (commit) {
-        setState((prev) => updateRoundPositions(prev, prev.activeRoundIndex, next))
-      }
-    },
-    [],
-  )
+  }, [analysis.activeIds, selectedPlayerId, currentRound.frozen, commitState, handleUndo])
 
   function handleRequestSwitchCount(count: PlayerCount) {
     if (count === state.playerCount) {
@@ -207,6 +240,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
       return
     }
     const fresh = createFreshState(count)
+    historyRef.current = []
     setState(fresh)
     setSelectedPlayerId(1)
     setPendingSwitchCount(null)
@@ -215,6 +249,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
 
   function handleConfirmSwitchCount(count: PlayerCount) {
     const fresh = createFreshState(count)
+    historyRef.current = []
     setState(fresh)
     setSelectedPlayerId(1)
     setPendingSwitchCount(null)
@@ -224,18 +259,11 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
 
   function handleResetMatch() {
     const fresh = createFreshState(state.playerCount)
+    historyRef.current = []
     setState(fresh)
     setSelectedPlayerId(1)
     setConfirmReset(false)
     onSuccess(`已重置 ${state.playerCount} 人局记录`)
-  }
-
-  function handleRelayout() {
-    const resetPos = computeTwoZoneLayout(analysis, undefined, true)
-    positionsRef.current = resetPos
-    setLivePositions(resetPos)
-    setState((prev) => updateRoundPositions(prev, prev.activeRoundIndex, resetPos))
-    onSuccess('已重新按左右分区整理布局')
   }
 
   function handleFinishRound() {
@@ -249,6 +277,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
     const withCommittedPos = updateRoundPositions(state, latestIdx, positionsRef.current)
     const next = finishCurrentRound(withCommittedPos)
     const nextActiveIds = analyzeRound(next, next.activeRoundIndex).activeIds
+    historyRef.current = [...historyRef.current.slice(-(MAX_UNDO_STEPS - 1)), withCommittedPos]
     setState(next)
     setSelectedPlayerId(nextActiveIds[0] ?? null)
     onSuccess(`第 ${latestRound.roundNumber} 轮已冻结，已开启第 ${latestRound.roundNumber + 1} 轮`)
@@ -263,7 +292,7 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
       hasKnife?: boolean
     },
   ) {
-    setState((prev) => updatePlayerIdentity(prev, playerId, patch))
+    commitState((prev) => updatePlayerIdentity(prev, playerId, patch))
   }
 
   const isViewingLatestUnfrozen =
@@ -405,17 +434,18 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             selectedPlayerId={selectedPlayerId}
             showLabelsOnCanvas={state.showLabelsOnCanvas}
             onSelectPlayer={setSelectedPlayerId}
-            onDragPlayer={handleDragPlayer}
-            onToggleEliminated={(p) => setState((prev) => togglePlayerEliminated(prev, p))}
+            onConnectProtect={(fromId, toId) =>
+              commitState((prev) => toggleGroupedWith(prev, fromId, toId))
+            }
+            onToggleEliminated={(p) => commitState((prev) => togglePlayerEliminated(prev, p))}
             onToggleKnife={(p) =>
-              setState((prev) =>
+              commitState((prev) =>
                 updatePlayerIdentity(prev, p, { hasKnife: !prev.playersMeta[p]?.hasKnife }),
               )
             }
             onToggleLabels={() =>
               setState((prev) => ({ ...prev, showLabelsOnCanvas: !prev.showLabelsOnCanvas }))
             }
-            onRelayout={handleRelayout}
           />
 
           {/* Eliminated players tray (locked after round finishes) */}
@@ -455,12 +485,12 @@ export function TrackerPage({ onSuccess, onError }: TrackerPageProps) {
             playerCount={state.playerCount}
             playerId={selectedPlayerId}
             round={currentRound}
+            prevRound={state.activeRoundIndex > 0 ? state.rounds[state.activeRoundIndex - 1] : undefined}
             playersMeta={state.playersMeta}
             analysis={analysis}
             roles={roles}
             onSelectPlayer={setSelectedPlayerId}
-            onToggleGroup={(p, t) => setState((prev) => toggleGroupedWith(prev, p, t))}
-            onUpdateNote={(p, note) => setState((prev) => updatePlayerNote(prev, p, note))}
+            onUpdateNote={(p, note) => commitState((prev) => updatePlayerNote(prev, p, note), p)}
             onUpdateIdentity={handleUpdateIdentity}
           />
         </div>

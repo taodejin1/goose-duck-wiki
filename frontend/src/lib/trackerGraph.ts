@@ -23,14 +23,6 @@ export interface OneWayGroupEdge {
   isContradiction: boolean
 }
 
-export interface MeetEdge {
-  a: number
-  b: number
-  from: number
-  to: number
-  mutual: boolean
-}
-
 export interface ContradictionItem {
   from: number
   to: number
@@ -46,7 +38,6 @@ export interface RoundAnalysis {
   mutualGroups: MutualGroupEdge[]
   mutualClusters: MutualCluster[]
   oneWayGroups: OneWayGroupEdge[]
-  meetEdges: MeetEdge[]
   soloByPlayer: Record<number, SoloLevel>
   consecutiveSoloByPlayer: Record<number, number>
   pureSoloIds: number[]
@@ -298,23 +289,6 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
   const rightZoneIds = activeIds.filter((id) => rightZoneSet.has(id))
   const leftZoneIds = activeIds.filter((id) => !rightZoneSet.has(id))
 
-  const meetEdges: MeetEdge[] = []
-  const seenMeet = new Set<string>()
-  for (const a of activeIds) {
-    const entryA = round.entries[a]
-    if (!entryA) continue
-    for (const b of entryA.metWith) {
-      if (!activeSet.has(b) || b === a) continue
-      const low = Math.min(a, b)
-      const high = Math.max(a, b)
-      const key = `${low}-${high}`
-      if (seenMeet.has(key)) continue
-      seenMeet.add(key)
-      const mutual = Boolean(round.entries[b]?.metWith.includes(a))
-      meetEdges.push({ a: low, b: high, from: a, to: b, mutual })
-    }
-  }
-
   const soloByPlayer = computeSoloLevelsForRound(state, round)
   const consecutiveSoloByPlayer: Record<number, number> = {}
   const historicalLevels: Array<Record<number, SoloLevel>> = []
@@ -347,7 +321,6 @@ export function analyzeRound(state: TrackerState, roundIndex: number): RoundAnal
     mutualGroups,
     mutualClusters,
     oneWayGroups,
-    meetEdges,
     soloByPlayer,
     consecutiveSoloByPlayer,
     pureSoloIds,

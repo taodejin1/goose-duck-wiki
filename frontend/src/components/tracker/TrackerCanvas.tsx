@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { AlertTriangle, Lock, RotateCcw, Tag } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, HelpCircle, Link2, Lock, Tag } from 'lucide-react'
 import {
   getPlayerColor,
   type BalloonPosition,
@@ -10,7 +10,6 @@ import type { RoundAnalysis } from '../../lib/trackerGraph'
 import {
   BALLOON_RADIUS,
   CANVAS_HEIGHT,
-  CANVAS_PADDING,
   CANVAS_WIDTH,
   LEFT_PANEL_HEIGHT,
   LEFT_PANEL_TOP,
@@ -29,19 +28,23 @@ interface TrackerCanvasProps {
   selectedPlayerId: number | null
   showLabelsOnCanvas: boolean
   onSelectPlayer: (playerId: number) => void
-  onDragPlayer: (playerId: number, x: number, y: number, commit: boolean) => void
+  onConnectProtect: (fromId: number, toId: number) => void
   onToggleEliminated: (playerId: number) => void
   onToggleKnife: (playerId: number) => void
   onToggleLabels: () => void
-  onRelayout: () => void
+}
+
+interface ConnectPreview {
+  fromId: number
+  cursorX: number
+  cursorY: number
+  targetId: number | null
 }
 
 interface DragState {
   playerId: number
   startClientX: number
   startClientY: number
-  offsetX: number
-  offsetY: number
   moved: boolean
 }
 
@@ -53,10 +56,6 @@ function getSvgPoint(svg: SVGSVGElement, clientX: number, clientY: number): { x:
   pt.y = clientY
   const transformed = pt.matrixTransform(ctm.inverse())
   return { x: transformed.x, y: transformed.y }
-}
-
-function clampCoord(val: number, max: number): number {
-  return Math.max(CANVAS_PADDING, Math.min(max - CANVAS_PADDING, val))
 }
 
 function charLabelUnit(ch: string): number {
@@ -520,17 +519,46 @@ export function TrackerCanvas({
   selectedPlayerId,
   showLabelsOnCanvas,
   onSelectPlayer,
-  onDragPlayer,
+  onConnectProtect,
   onToggleEliminated,
   onToggleKnife,
   onToggleLabels,
-  onRelayout,
 }: TrackerCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const lastClickRef = useRef<{ id: number; time: number } | null>(null)
-  const [draggingId, setDraggingId] = useState<number | null>(null)
+  const shortcutsRef = useRef<HTMLDivElement | null>(null)
   const [hoveredId, setHoveredId] = useState<number | null>(null)
+  const [connectMode, setConnectMode] = useState(true)
+  const [connectPreview, setConnectPreview] = useState<ConnectPreview | null>(null)
+  const [showShortcuts, setShowShortcuts] = useState(false)
+
+  useEffect(() => {
+    if (!showShortcuts) return
+    const onDocClick = (e: MouseEvent) => {
+      if (shortcutsRef.current && !shortcutsRef.current.contains(e.target as Node)) {
+        setShowShortcuts(false)
+      }
+    }
+    window.addEventListener('mousedown', onDocClick)
+    return () => window.removeEventListener('mousedown', onDocClick)
+  }, [showShortcuts])
+
+  const findTargetBalloon = (x: number, y: number, excludeId: number): number | null => {
+    let bestId: number | null = null
+    let bestDist = BALLOON_RADIUS + 14
+    for (const id of analysis.activeIds) {
+      if (id === excludeId) continue
+      const p = positions[id]
+      if (!p) continue
+      const d = Math.hypot(x - p.x, y - p.y)
+      if (d < bestDist) {
+        bestDist = d
+        bestId = id
+      }
+    }
+    return bestId
+  }
 
   function handlePointerDown(e: React.PointerEvent<SVGGElement>, playerId: number) {
     e.stopPropagation()
@@ -541,43 +569,61 @@ export function TrackerCanvas({
 
     const pt = getSvgPoint(svg, e.clientX, e.clientY)
     e.currentTarget.setPointerCapture(e.pointerId)
+
     dragRef.current = {
       playerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      offsetX: pos.x - pt.x,
-      offsetY: pos.y - pt.y,
       moved: false,
     }
-    setDraggingId(playerId)
+
+    const isDead = analysis.eliminatedThisRound.has(playerId)
+    if (connectMode && !round.frozen && !isDead) {
+      setConnectPreview({ fromId: playerId, cursorX: pt.x, cursorY: pt.y, targetId: null })
+    }
   }
 
   function handlePointerMove(e: React.PointerEvent<SVGGElement>) {
-    const drag = dragRef.current
     const svg = svgRef.current
-    if (!drag || !svg) return
+    const drag = dragRef.current
+    if (!svg || !drag) return
 
     const movedDist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY)
-    if (movedDist >= 5) {
+    if (movedDist >= 6) {
       drag.moved = true
     }
-    if (!drag.moved || round.frozen) return
 
-    const pt = getSvgPoint(svg, e.clientX, e.clientY)
-    const nextX = clampCoord(pt.x + drag.offsetX, CANVAS_WIDTH)
-    const nextY = clampCoord(pt.y + drag.offsetY, CANVAS_HEIGHT)
-    onDragPlayer(drag.playerId, nextX, nextY, false)
+    if (connectPreview) {
+      const pt = getSvgPoint(svg, e.clientX, e.clientY)
+      const targetId = findTargetBalloon(pt.x, pt.y, connectPreview.fromId)
+      setConnectPreview({
+        ...connectPreview,
+        cursorX: pt.x,
+        cursorY: pt.y,
+        targetId,
+      })
+    }
   }
 
   function handlePointerUp(e: React.PointerEvent<SVGGElement>) {
     const drag = dragRef.current
-    const svg = svgRef.current
-    if (!drag) return
+    const preview = connectPreview
+    dragRef.current = null
+    setConnectPreview(null)
 
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
 
+    if (!drag) return
+
+    if (preview && drag.moved && preview.targetId !== null && preview.targetId !== preview.fromId) {
+      lastClickRef.current = null
+      onConnectProtect(preview.fromId, preview.targetId)
+      return
+    }
+
+    // Simple click / double-click (also works cleanly when connectMode is OFF, where dragging does nothing)
     if (!drag.moved) {
       const now = Date.now()
       const isDoubleTap =
@@ -591,15 +637,7 @@ export function TrackerCanvas({
       } else {
         lastClickRef.current = { id: drag.playerId, time: now }
       }
-    } else if (!round.frozen && svg) {
-      const pt = getSvgPoint(svg, e.clientX, e.clientY)
-      const nextX = clampCoord(pt.x + drag.offsetX, CANVAS_WIDTH)
-      const nextY = clampCoord(pt.y + drag.offsetY, CANVAS_HEIGHT)
-      onDragPlayer(drag.playerId, nextX, nextY, true)
     }
-
-    dragRef.current = null
-    setDraggingId(null)
   }
 
   const focusId = hoveredId ?? selectedPlayerId
@@ -613,12 +651,12 @@ export function TrackerCanvas({
       return { opacity: baseOpacity, focused: false }
     }
     const connected = a === focusId || b === focusId
-    return { opacity: connected ? 1 : 0.16, focused: connected }
+    return { opacity: connected ? 1 : 0.42, focused: connected }
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden flex flex-col flex-1 min-h-0">
-      <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-slate-200/80 bg-slate-50/70 px-3 py-1.5">
+    <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs flex flex-col flex-1 min-h-0">
+      <div className="shrink-0 flex items-center justify-between gap-2.5 rounded-t-2xl border-b border-slate-200/80 bg-slate-50/70 px-3 py-1.5">
         <div className="flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap text-xs sm:text-[13px]">
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="inline-flex items-center gap-1 font-bold text-amber-700">
@@ -684,35 +722,83 @@ export function TrackerCanvas({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="relative" ref={shortcutsRef}>
+            <button
+              type="button"
+              onClick={() => setShowShortcuts((v) => !v)}
+              title="快捷键说明"
+              aria-label="快捷键说明"
+              aria-expanded={showShortcuts}
+              className={`inline-flex h-[32px] w-[32px] items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                showShortcuts
+                  ? 'border-sky-300 bg-sky-50 text-sky-700'
+                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+              }`}
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+            {showShortcuts && (
+              <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-lg">
+                <p className="mb-2 font-bold text-slate-800">快捷操作</p>
+                <ul className="space-y-1.5 text-slate-600">
+                  <li className="flex items-center justify-between gap-2">
+                    <span>切换玩家</span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">← / →</kbd>
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span>带刀切换</span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">双击 / K</kbd>
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span>连线保人</span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">直接拖拽球</kbd>
+                  </li>
+                  <li className="flex items-center justify-between gap-2">
+                    <span>撤销上一步</span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">Ctrl / ⌘ + Z</kbd>
+                  </li>
+                </ul>
+              </div>
+            )}
+          </div>
+          {!round.frozen && (
+            <button
+              type="button"
+              onClick={() => setConnectMode((v) => !v)}
+              title={
+                connectMode
+                  ? '当前处于连线中：拖动圆球可直接连线保人（点击关闭连线，关闭后拖拽球无效）'
+                  : '已关闭连线（拖拽圆球无效），点击重新开启连线模式'
+              }
+              aria-pressed={connectMode}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer ${
+                connectMode
+                  ? 'border-amber-500 bg-amber-500 text-white shadow-2xs hover:bg-amber-600'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {connectMode ? '连线中' : '连线'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleLabels}
             title="显示/隐藏画布上的备注补充胶囊"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer ${
               showLabelsOnCanvas
                 ? 'border-slate-300 bg-white text-slate-800 shadow-2xs'
                 : 'border-slate-200 bg-slate-100 text-slate-500 hover:text-slate-700'
             }`}
           >
-            <Tag className="h-4 w-4" />
+            <Tag className="h-3.5 w-3.5" />
             备注
           </button>
-          {!round.frozen && (
-            <button
-              type="button"
-              onClick={onRelayout}
-              title="解除手动拖动固定并重新按左右分区排布"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs sm:text-[13px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4" />
-              整理布局
-            </button>
-          )}
         </div>
       </div>
 
-      <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-hidden bg-[#f4f7fb]">
+      <div className="relative flex flex-1 min-h-0 items-center justify-center overflow-hidden rounded-b-2xl bg-[#f4f7fb]">
         {round.frozen && (
           <div className="pointer-events-none absolute bottom-2.5 left-1/2 z-10 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/95 px-3 py-0.5 text-[11px] font-semibold text-indigo-700 shadow-xs backdrop-blur-xs whitespace-nowrap">
             <Lock className="h-3 w-3" />
@@ -1152,6 +1238,48 @@ export function TrackerCanvas({
             )
           })}
 
+          {/* Live drag-to-protect preview arrow */}
+          {connectPreview &&
+            dragRef.current?.moved &&
+            positions[connectPreview.fromId] && (() => {
+            const pFrom = positions[connectPreview.fromId]
+            const targetPos =
+              connectPreview.targetId !== null ? positions[connectPreview.targetId] : null
+            const endX = targetPos ? targetPos.x : connectPreview.cursorX
+            const endY = targetPos ? targetPos.y : connectPreview.cursorY
+            const dx = endX - pFrom.x
+            const dy = endY - pFrom.y
+            const dist = Math.hypot(dx, dy) || 1
+            const startX = pFrom.x + (dx / dist) * (BALLOON_RADIUS + 2)
+            const startY = pFrom.y + (dy / dist) * (BALLOON_RADIUS + 2)
+            const lineEndX = targetPos ? targetPos.x - (dx / dist) * (BALLOON_RADIUS + 5) : endX
+            const lineEndY = targetPos ? targetPos.y - (dy / dist) * (BALLOON_RADIUS + 5) : endY
+            return (
+              <g pointerEvents="none">
+                <line
+                  x1={startX}
+                  y1={startY}
+                  x2={lineEndX}
+                  y2={lineEndY}
+                  stroke="#d97706"
+                  strokeWidth="3.2"
+                  strokeDasharray="6 4"
+                  markerEnd="url(#arrow-oneway)"
+                />
+                {targetPos && (
+                  <circle
+                    cx={targetPos.x}
+                    cy={targetPos.y}
+                    r={BALLOON_RADIUS + 6}
+                    fill="none"
+                    stroke="#d97706"
+                    strokeWidth="2.8"
+                  />
+                )}
+              </g>
+            )
+          })()}
+
           {/* Layer 4: Player balloons */}
           {analysis.activeIds.map((id) => {
             const pos = positions[id]
@@ -1162,7 +1290,6 @@ export function TrackerCanvas({
             const isSelected = selectedPlayerId === id
             const isDeadNow = analysis.eliminatedThisRound.has(id)
             const soloLevel = analysis.soloByPlayer[id] ?? 'none'
-            const isDragging = draggingId === id
 
             const identityBox = computeIdentityBadgeBox(id, pos, meta, analysis, positions)
             const labelBox = showLabelsOnCanvas
@@ -1175,7 +1302,13 @@ export function TrackerCanvas({
               <g
                 key={`balloon-${id}`}
                 transform={`translate(${pos.x}, ${pos.y})`}
-                className={round.frozen ? 'cursor-pointer' : isDragging ? 'cursor-grabbing' : 'cursor-grab'}
+                className={
+                  round.frozen
+                    ? 'cursor-pointer'
+                    : connectMode
+                      ? 'cursor-crosshair'
+                      : 'cursor-pointer'
+                }
                 onPointerEnter={() => setHoveredId(id)}
                 onPointerLeave={() => setHoveredId((curr) => (curr === id ? null : curr))}
                 onPointerDown={(e) => handlePointerDown(e, id)}
@@ -1353,6 +1486,35 @@ export function TrackerCanvas({
                     )}
                   </g>
                 ) : null}
+
+                {/* Consecutive solo streak micro-badge (bottom-right outside balloon, only when >=2 rounds) */}
+                {!isDeadNow &&
+                  soloLevel !== 'none' &&
+                  (analysis.consecutiveSoloByPlayer[id] ?? 0) >= 2 && (
+                    <g transform="translate(21, 21)" pointerEvents="none">
+                      <title>已连续 {analysis.consecutiveSoloByPlayer[id]} 轮单走/单保</title>
+                      <rect
+                        x={-13}
+                        y={-8}
+                        width={26}
+                        height={16}
+                        rx={8}
+                        fill={soloLevel === 'pure_solo' ? '#e11d48' : '#d97706'}
+                        stroke="#ffffff"
+                        strokeWidth="1.4"
+                      />
+                      <text
+                        textAnchor="middle"
+                        y="0.5"
+                        dominantBaseline="central"
+                        fontSize="8.5"
+                        fontWeight="800"
+                        fill="#ffffff"
+                      >
+                        连{analysis.consecutiveSoloByPlayer[id]}
+                      </text>
+                    </g>
+                  )}
 
                 {/* Identity / role guess badge placed beside the balloon, colored by danger level */}
                 {identityBox && (

@@ -146,59 +146,6 @@ export function toggleGroupedWith(state: TrackerState, playerId: number, targetI
   })
 }
 
-export function syncBidirectionalGroup(state: TrackerState, playerId: number, targetId: number): TrackerState {
-  if (playerId === targetId) return state
-  return updateActiveRound(state, (round) => {
-    const entryA = ensureEntry(round, playerId)
-    const entryB = ensureEntry(round, targetId)
-    const addUnique = (arr: number[], val: number) =>
-      arr.includes(val) ? arr : [...arr, val].sort((a, b) => a - b)
-
-    return {
-      ...round,
-      entries: {
-        ...round.entries,
-        [playerId]: {
-          ...entryA,
-          groupedWith: addUnique(entryA.groupedWith, targetId),
-          metWith: entryA.metWith.filter((id) => id !== targetId),
-          hasSpoken: true,
-        },
-        [targetId]: {
-          ...entryB,
-          groupedWith: addUnique(entryB.groupedWith, playerId),
-          metWith: entryB.metWith.filter((id) => id !== playerId),
-          hasSpoken: true,
-        },
-      },
-    }
-  })
-}
-
-export function toggleMetWith(state: TrackerState, playerId: number, targetId: number): TrackerState {
-  if (playerId === targetId) return state
-  return updateActiveRound(state, (round) => {
-    const entry = ensureEntry(round, playerId)
-    const exists = entry.metWith.includes(targetId)
-    const nextMet = exists
-      ? entry.metWith.filter((id) => id !== targetId)
-      : [...entry.metWith, targetId].sort((a, b) => a - b)
-    const nextGrouped = exists ? entry.groupedWith : entry.groupedWith.filter((id) => id !== targetId)
-    return {
-      ...round,
-      entries: {
-        ...round.entries,
-        [playerId]: {
-          ...entry,
-          metWith: nextMet,
-          groupedWith: nextGrouped,
-          hasSpoken: true,
-        },
-      },
-    }
-  })
-}
-
 export function updatePlayerNote(state: TrackerState, playerId: number, note: string): TrackerState {
   return updateActiveRound(state, (round) => {
     const entry = ensureEntry(round, playerId)
@@ -210,22 +157,6 @@ export function updatePlayerNote(state: TrackerState, playerId: number, note: st
           ...entry,
           note,
           hasSpoken: entry.hasSpoken || note.trim().length > 0,
-        },
-      },
-    }
-  })
-}
-
-export function togglePlayerSpoken(state: TrackerState, playerId: number): TrackerState {
-  return updateActiveRound(state, (round) => {
-    const entry = ensureEntry(round, playerId)
-    return {
-      ...round,
-      entries: {
-        ...round.entries,
-        [playerId]: {
-          ...entry,
-          hasSpoken: !entry.hasSpoken,
         },
       },
     }
@@ -342,7 +273,6 @@ export function hasAnyMatchProgress(state: TrackerState): boolean {
   for (const entry of Object.values(round.entries)) {
     if (
       entry.groupedWith.length > 0 ||
-      entry.metWith.length > 0 ||
       entry.note.trim().length > 0 ||
       entry.hasSpoken
     ) {
