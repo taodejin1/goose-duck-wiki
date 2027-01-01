@@ -54,7 +54,6 @@ const QUICK_NOTES = [
 ]
 
 const ALIGNMENT_OPTIONS: Array<{ key: SuspectAlignment; label: string; activeClass: string }> = [
-  { key: 'unknown', label: '未知', activeClass: 'bg-slate-900 text-white border-slate-900' },
   { key: 'confirmed_good', label: '铁好', activeClass: 'bg-sky-600 text-white border-sky-600' },
   { key: 'goose', label: '偏鹅', activeClass: 'bg-emerald-600 text-white border-emerald-600' },
   { key: 'duck', label: '偏鸭', activeClass: 'bg-red-600 text-white border-red-600' },
@@ -97,11 +96,11 @@ export function PlayerInspector({
 
   const poolRoles = useMemo(() => {
     const pool = getRolesForPool(roles, useFullPool)
-    const factionFilter = activeFactionFilter === 'confirmed_good' ? 'goose' : activeFactionFilter
-    const list =
-      factionFilter !== 'unknown'
-        ? pool.filter((r) => r.faction === factionFilter)
-        : pool
+    const factionFilter =
+      activeFactionFilter === 'unknown' || activeFactionFilter === 'confirmed_good'
+        ? 'goose'
+        : activeFactionFilter
+    const list = pool.filter((r) => r.faction === factionFilter)
 
     const selectedSlug = currentMeta?.claimedRoleSlug
     if (selectedSlug && !list.some((r) => r.slug === selectedSlug)) {
@@ -366,7 +365,7 @@ export function PlayerInspector({
             </div>
           </div>
 
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-4 gap-1.5">
             {ALIGNMENT_OPTIONS.map((opt) => {
               const hasRole = Boolean(meta?.claimedRoleSlug)
               const active = !hasRole && (meta?.alignment ?? 'unknown') === opt.key
@@ -374,9 +373,10 @@ export function PlayerInspector({
                 <button
                   key={opt.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     onUpdateIdentity(playerId, {
-                      alignment: opt.key,
+                      alignment: active ? 'unknown' : opt.key,
                       claimedRoleSlug: '',
                       claimedRoleName: '',
                     })
